@@ -3,6 +3,8 @@ local Strategy = include("strategy")
 local Character = include("character")
 local Routes = include("routes")
 local Opportunities=include("opportunities")
+local Obstacles=include("obstacles")
+local Gates=include("gates")
 local World = {}
 local Grid, Collision = GridEntityType, GridCollisionClass
 local Entity, RoomKind = EntityType, RoomType
@@ -51,17 +53,20 @@ end
 local function grid(room, flying,state,goals)
     local origin = room:GetGridPosition(0)
     local width = room:GetGridWidth()
-    local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={}}
+    local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={},
+        blocks={},bystanders={},spikes={}}
     for i=0,room:GetGridSize()-1 do
         local pos = room:GetGridPosition(i)
         local collision = room:GetGridCollision(i)
         local entity = room:GetGridEntity(i)
         local kind = entity and entity:GetType()
         local spikes = kind == Grid.GRID_SPIKES or kind == Grid.GRID_SPIKES_ONOFF
+        if kind==Grid.GRID_SPIKES then map.spikes[i]=true end
         local wall = collision >= Collision.COLLISION_WALL
-        map.solid[i] = collision >= Collision.COLLISION_OBJECT
+        local mushroom=kind==Grid.GRID_ROCK_ALT and entity.State~=2
+        map.solid[i] = collision >= Collision.COLLISION_OBJECT or mushroom
         if not wall and kind ~= Grid.GRID_DOOR and room:IsPositionInRoom(pos, 8)
-            and (flying or (collision == Collision.COLLISION_NONE and not spikes)) then
+            and (flying or (collision == Collision.COLLISION_NONE and not spikes and not mushroom)) then
             map.cells[i] = point(pos)
             if kind == Grid.GRID_TRAPDOOR then
                 addExit(map,state,pos,entity:GetVariant()==1 and "Void" or "Descend","exit"..i)
@@ -71,6 +76,7 @@ local function grid(room, flying,state,goals)
             map.plates[i]=map.cells[i]
         elseif kind and state then
             Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant())
+            Obstacles.grid(map,i,pos,kind,entity:GetVariant(),collision)
         end
     end
     return map
@@ -87,7 +93,7 @@ local function doors(room, level, state)
             local locked = (kind == RoomKind.ROOM_TREASURE or kind == RoomKind.ROOM_PLANETARIUM)
                 and not door:IsOpen() and door:IsLocked()
             if kind==RoomKind.ROOM_SHOP or kind==RoomKind.ROOM_LIBRARY or kind==RoomKind.ROOM_CHEST
-                or (branch=="Alt" and state.route=="Mother" and state.stage<=2) then
+                or (branch=="Alt" and (state.route=="Mother" or state.route=="Auto") and state.stage<=2) then
                 locked=not door:IsOpen() and door:IsLocked()
             end
             local photo=branch=="Alt" and state.route=="Beast" and state.photo and state.stage==6
@@ -104,6 +110,7 @@ local function doors(room, level, state)
                 local dy = d == 1 and -1 or d == 3 and 1 or 0
                 result[#result+1] = {
                     id=id, key="door"..slot, kind=kind, label=label,branch=branch,red=red,
+                    side=state.room==RoomKind.ROOM_SECRET,from=state.index,
                     x=pos.X-40*dx, y=pos.Y-40*dy, dx=dx, dy=dy, locked=locked
                 }
             end
@@ -112,13 +119,23 @@ local function doors(room, level, state)
     return result
 end
 
-local function link(map)
+local function link(map,diagonal)
     for i, cell in pairs(map.cells) do
         cell.links = {}
         for _, j in ipairs({i-1,i+1,i-map.width,i+map.width}) do
             local other = map.cells[j]
             if other and math.abs(other.x-cell.x) <= 40 then
                 cell.links[#cell.links+1] = j
+            end
+        end
+        if diagonal then
+            for _,dx in ipairs({-1,1}) do
+                for _,dy in ipairs({-map.width,map.width}) do
+                    local j=i+dx+dy
+                    if map.spikes[i+dx] and map.spikes[i+dy] and map.cells[j] then
+                        cell.links[#cell.links+1]=j
+                    end
+                end
             end
         end
     end
@@ -129,13 +146,16 @@ function World.scan(room, level, player, autoUse, p, route, progress)
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
     local state = clear and Strategy.inventory(player,level,p.role)
+    local entities=Isaac.GetRoomEntities()
     if state then
         state.autoUse,state.pedestals=autoUse,{}
         Routes.plan(state,level,room,route,progress)
+        Gates.scan(state,level,room,entities)
         if state.room==RoomKind.ROOM_DEVIL then progress.devilVisited=true end
+        if state.room==RoomKind.ROOM_BOSS then progress.floor.bossCleared=true end
     end
     local map = grid(room,flying,state,goals)
-    for _, e in ipairs(Isaac.GetRoomEntities()) do
+    for _, e in ipairs(entities) do
         local kind, variant = e.Type, e.Variant
         if kind==Entity.ENTITY_EFFECT and variant==EffectVariant.HEAVEN_LIGHT_DOOR then
             addExit(map,state,e.Position,"Light","light"..e.InitSeed)
@@ -156,11 +176,16 @@ function World.scan(room, level, player, autoUse, p, route, progress)
                 goal.label = label or "Collect"
                 goals[#goals+1] = goal
             elseif Strategy.protect(item) or variant==PickupVariant.PICKUP_BIGCHEST
-                or (p.role.preserve and variant==PickupVariant.PICKUP_HEART) then
+                or ((p.role.preserve or (state and state.lowGate)) and variant==PickupVariant.PICKUP_HEART) then
                 map.cells[Nav.index(map,e.Position.X,e.Position.Y)] = nil
             end
         elseif kind==Entity.ENTITY_SLOT then
+            map.bystanders[#map.bystanders+1]=e
             Opportunities.machine(state,map,goals,e)
+        elseif kind==Entity.ENTITY_SHOPKEEPER then
+            Obstacles.entity(map,e,"keeper")
+        elseif kind==Entity.ENTITY_FIREPLACE and e.HitPoints and e.HitPoints<=1 then
+            -- Extinguished fireplaces remain as entities.
         elseif kind==Entity.ENTITY_TEAR and p.normal and e.SpawnerType==Entity.ENTITY_PLAYER then
             local tear=body(e)
             tear.damage=e.CollisionDamage
@@ -189,6 +214,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             b.buffer, b.weight = 14, 0.6
             threats[#threats+1] = b
             map.cells[Nav.index(map,b.x,b.y)] = nil
+            if kind==Entity.ENTITY_FIREPLACE and variant<=3 then Obstacles.entity(map,e,"fire") end
         elseif e:IsActiveEnemy(false) and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
             local b = body(e)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
@@ -197,16 +223,18 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             enemies[#enemies+1]=b
             -- A nest spawns threats but does no contact damage itself.
             b.nest=kind==Entity.ENTITY_NEST
-            if b.nest then
-                b.id=e.InitSeed
-            else
-                threats[#threats+1]=b
-            end
+            b.fixed=b.nest or kind==Entity.ENTITY_MUSHROOM
+            if b.fixed then b.id=e.InitSeed end
+            if kind==Entity.ENTITY_MUSHROOM then b.buffer=6 end
+            if not b.nest then threats[#threats+1]=b end
         end
     end
     Routes.observe(progress,room,level,enemies)
     Opportunities.room(state,room,level,goals)
-    link(map)
+    local diagonal=state and autoUse and not flying and not state.role.fragile and state.role.hp>=4
+        and state.room~=RoomKind.ROOM_SACRIFICE and not state.lowGate and #threats==0
+        and p.speed<=7.5 and next(map.spikes)
+    link(map,diagonal)
     for _, exit in ipairs(map.exits) do goals[#goals+1] = exit end
     return map, enemies, threats, goals, clear and doors(room,level,state) or {}, state
 end

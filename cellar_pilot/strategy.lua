@@ -4,6 +4,7 @@ local Strategy = {finish=100}
 local Supplies = include("supplies")
 local Effects = include("effects")
 local Routes = include("routes")
+local Trinkets=include("trinkets")
 local Pickup, RoomKind = PickupVariant, RoomType
 
 Strategy.rooms = {
@@ -47,6 +48,8 @@ function Strategy.roomTier(door, state, needsKey)
     local kind = door.kind
     if door.branch then return Routes.branch(door,state) end
     local role=state.role
+    if state.lowGate==door.id then return -12 end
+    if state.seekSuper==door.id then return -2 end
     if kind==RoomKind.ROOM_GREED_EXIT and state.greed then return -2 end
     if kind==RoomKind.ROOM_ANGEL then return -6 end
     if kind==RoomKind.ROOM_DEVIL then
@@ -56,7 +59,8 @@ function Strategy.roomTier(door, state, needsKey)
         return
     end
     if kind==RoomKind.ROOM_ULTRASECRET then return -3 end
-    if kind==RoomKind.ROOM_SECRET or kind==RoomKind.ROOM_SUPERSECRET then return 0 end
+    if kind==RoomKind.ROOM_SUPERSECRET then return -3 end
+    if kind==RoomKind.ROOM_SECRET then return -1 end
     if door.red then return 0 end
     if state.racing and kind==RoomKind.ROOM_BOSS then return 0 end
     if kind == RoomKind.ROOM_PLANETARIUM then return 1 end
@@ -67,22 +71,28 @@ function Strategy.roomTier(door, state, needsKey)
     end
     if not state.racing and state.autoUse then
         if kind==RoomKind.ROOM_CURSE then
+            if door.side then return -2 end
+            if state.progress.floor.secret[door.id] then return end
             local cost=(role.flying and 1 or 2)*(state.stage>=7 and 2 or 1)
             if state.flat or (not role.fragile and role.hp-cost>=5) then return 3 end
         elseif kind==RoomKind.ROOM_SACRIFICE then
             if role.canDonate and role.red>=8 and not state.flat then return 3 end
         elseif kind==RoomKind.ROOM_CHALLENGE then
-            if not role.fragile and role.hp>=6 and state.player.Damage>=3.5 then return 3 end
+            if not role.fragile and role.hp>=4 and state.player.Damage>=3.5 then return door.side and -2 or 3 end
         elseif kind==RoomKind.ROOM_ARCADE then
             if role.canDonate or state.coins>=20 then return 3 end
         elseif kind==RoomKind.ROOM_SHOP then
-            if (not door.locked or state.freeDoor or state.keys>=2)
-                and (state.coins>=15 or (state.critical and state.coins>=5)) then return 3 end
+            local urgent=state.critical and state.coins>=5
+            local stock=state.coins>=15 or (state.coins>=5 and (state.bombs==0 or state.keys==0))
+            if (not door.locked or state.freeDoor or state.keys>=2 or (urgent and state.unlock))
+                and (stock or urgent or state.player:HasTrinket(TrinketType.TRINKET_STORE_CREDIT)) then
+                return urgent and 1 or 3
+            end
         elseif kind==RoomKind.ROOM_LIBRARY or kind==RoomKind.ROOM_CHEST then
             if not door.locked or state.freeDoor or state.keys>=2 then return 3 end
         end
     end
-    if kind == RoomKind.ROOM_DEFAULT and needsKey and not state.critical then return 3 end
+    if kind == RoomKind.ROOM_DEFAULT and (needsKey or state.seekSuper) and not state.critical then return 3 end
     if kind == RoomKind.ROOM_BOSS then return 4 end
     if kind == RoomKind.ROOM_DEFAULT then return 5 end
     if kind == RoomKind.ROOM_MINIBOSS and not state.critical then return 6 end
@@ -130,7 +140,7 @@ function Strategy.protect(item)
     local v = item.Variant
     if item.Price ~= 0 or item:IsShopItem() or (item.OptionsPickupIndex or 0) > 0 then return true end
     if v == Pickup.PICKUP_COLLECTIBLE then return item.SubType > 0 end
-    if v == Pickup.PICKUP_TAROTCARD or v == Pickup.PICKUP_PILL then return true end
+    if v==Pickup.PICKUP_TAROTCARD or v==Pickup.PICKUP_PILL or v==Pickup.PICKUP_TRINKET then return true end
     if v == Pickup.PICKUP_LIL_BATTERY then return item.SubType==BatterySubType.BATTERY_GOLDEN end
     if v == Pickup.PICKUP_HEART then return item.SubType == HeartSubType.HEART_BLENDED end
     return item.SubType ~= ChestSubType.CHEST_OPENED and (locks[v] or spikes(v)
@@ -146,6 +156,8 @@ function Strategy.pickup(item, state)
         if item.Price>0 and item.Price<=state.coins and (state.room==RoomKind.ROOM_SHOP or role.merchant) then
             if v==Pickup.PICKUP_HEART and state.critical and canTakeHeart(player,sub) then return 2,"Buy HP" end
             if v==Pickup.PICKUP_KEY and state.keys==0 and item.Price<=5 then return 18,"Buy key" end
+            if v==Pickup.PICKUP_BOMB and state.bombs<=state.reserveBombs and item.Price<=5 then return 19,"Buy bomb" end
+            if v==Pickup.PICKUP_GRAB_BAG and item.Price<=5 and state.coins-item.Price>=15 then return 34,"Buy sack" end
             if v==Pickup.PICKUP_COLLECTIBLE and not role.full and not role.craft then
                 local cfg=Isaac.GetItemConfig():GetCollectible(sub)
                 if cfg and cfg.Type~=ItemType.ITEM_ACTIVE and cfg.Quality+Effects.passiveValue(sub,state,cfg)>=3
@@ -170,10 +182,13 @@ function Strategy.pickup(item, state)
         if role.craft and sub>0 and not state.blind then return 18,"Break down" end
     end
     if state.autoUse and not (state.blind and v==Pickup.PICKUP_COLLECTIBLE) then
+        if v==Pickup.PICKUP_TRINKET then return Trinkets.pick(sub,state) end
         local rank,label=Supplies.pickup(v,sub,player,state)
         if rank then return rank,label end
     end
     if v == Pickup.PICKUP_HEART then
+        if state.lowGate then return end
+        if state.normalGate and canTakeHeart(player,sub) then return 0,"Heal for challenge" end
         if role.keeper or role.lost then return end
         if role.preserve and (sub==HeartSubType.HEART_FULL or sub==HeartSubType.HEART_HALF
             or sub==HeartSubType.HEART_DOUBLEPACK or sub==HeartSubType.HEART_SCARED) then return end
@@ -194,6 +209,9 @@ function Strategy.pickup(item, state)
         if config and config.Type ~= ItemType.ITEM_ACTIVE then
             return 14-(config.Quality or 0)-Effects.passiveValue(sub,state,config), "Passive"
         end
+    elseif v==Pickup.PICKUP_GRAB_BAG then
+        if sub==SackSubType.SACK_BLACK then return 17,"Black sack" end
+        return 19,"Sack"
     elseif v == Pickup.PICKUP_KEY then
         if sub == KeySubType.KEY_GOLDEN then
             if not state.golden then return 16, "Golden key" end

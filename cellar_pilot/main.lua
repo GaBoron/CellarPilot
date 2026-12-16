@@ -5,6 +5,7 @@ local World = include("world")
 local Supplies = include("supplies")
 local Routes = include("routes")
 local Opportunities=include("opportunities")
+local Obstacles=include("obstacles")
 local routeIndex,progress=1,{}
 local game = Game()
 local enabled, combatOnly, running = false, false, false
@@ -12,6 +13,8 @@ local graph, skipped, goalKey, since, bestDistance, fight
 local held, pressed, owner, chargeFrames, twin
 local status, noticeUntil = "", 0
 local autoUse, request = true, nil
+local bankModes={"Save","Spend","Off"}
+local bankIndex=1
 
 local function release()
     request,twin = nil,nil
@@ -122,11 +125,16 @@ local function update()
     local seen = Nav.reachable(map,p)
     local goal
     if room:IsClear() then
-        if autoUse then Supplies.prepare(room,state,goals) end
+        if autoUse then
+            Obstacles.plan(state,map,seen,goals,doors,p)
+            Supplies.prepare(room,state,goals)
+        end
         goal = selectGoal(map,seen,goals,doors,state.index,frame,state)
         if autoUse then
-            local action
-            goal,action=Opportunities.act(state,p,goal,map,goals,fight,frame)
+            local action,failed
+            local planned=goal
+            goal,action,failed=Opportunities.act(state,p,goal,map,goals,fight,frame)
+            if failed then skipped[planned.key]=frame+300 end
             if action then
                 status=goal.label
                 return drive(0,0,0,0,player,action)
@@ -168,6 +176,11 @@ local function update()
                 return release()
             end
             status = goal.label
+            local crossX,crossY=Nav.cross(map,node,p,fight)
+            if crossX then
+                status="Spike gap"
+                return drive(crossX,crossY,0,0,player)
+            end
             if goal.dx then
                 local across = (p.x-goal.x)*goal.dy-(p.y-goal.y)*goal.dx
                 local along = (p.x-goal.x)*goal.dx+(p.y-goal.y)*goal.dy
@@ -197,6 +210,9 @@ local function update()
         end
     end
     local mx,my,sx,sy,escaping = Combat.plan(map,seen,p,enemies,threats,goal,fight)
+    if goal and goal.sx and (goal.x-p.x)^2+(goal.y-p.y)^2<9^2 and p.vx^2+p.vy^2<2 then
+        sx,sy=goal.sx,goal.sy
+    end
     if escaping then status = "Break out" end
     if (sx ~= 0 or sy ~= 0) and (player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
         or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
@@ -229,7 +245,8 @@ mod:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, CallbackPriority.EARLY,
     end)
 
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function(_,continued)
-    progress={floor=Opportunities.floor(continued)}
+    bankIndex=1
+    progress={floor=Opportunities.floor(continued),bank=bankModes[bankIndex]}
     reset()
     running, enabled = true, false
     status, noticeUntil = "F8 Auto / F7 Mode / F6 Items / F9 Route", game:GetFrameCount()+120
@@ -266,6 +283,13 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         status,noticeUntil="Route",game:GetFrameCount()+100
         log("Route "..Routes.names[routeIndex])
     end
+    if Input.IsButtonTriggered(Keyboard.KEY_F10,0) then
+        bankIndex=bankIndex%#bankModes+1
+        progress.bank=bankModes[bankIndex]
+        fight.bankUntil=game:GetFrameCount()+100
+        noticeUntil=fight.bankUntil
+        log("Donation machine "..progress.bank)
+    end
     if (not enabled or not autoUse or combatOnly) and game:GetRoom():GetType()==RoomType.ROOM_SACRIFICE then
         progress.floor.unknown=true
     end
@@ -284,6 +308,7 @@ mod:AddCallback(ModCallbacks.MC_POST_RENDER, function()
         local mode = combatOnly and "Fight" or "Auto"
         local note=enabled and autoUse and game:GetFrameCount()<(fight.noteUntil or 0)
             and " / "..fight.note or ""
+        if game:GetFrameCount()<(fight.bankUntil or 0) then note=" / Bank "..progress.bank end
         mode=mode..(autoUse and "+Items" or "").." / "..(game:IsGreedMode() and "Greed" or Routes.names[routeIndex])
         Isaac.RenderText("Pilot ["..mode.."] "..status..note, 16, Isaac.GetScreenHeight()-21,
             0.65, 0.94, 1, 0.95)

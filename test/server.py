@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
 mcp = FastMCP("Cellar Pilot Lab")
 Scenario = Literal["pursuit", "crossfire", "pillars", "route", "boss", "maze",
-                   "strafe", "volley", "floor", "siege", "gap", "nest"]
+                   "strafe", "volley", "floor", "siege", "gap", "nest", "mushroom", "crowd"]
 
 
 def load_game():
@@ -69,6 +69,12 @@ def check_decisions() -> dict[str, Any]:
 def check_supplies() -> dict[str, Any]:
     """Verify item, card, rune and pill choices and the resulting one-frame inputs."""
     return dict(load_game().supplies().items())
+
+
+@mcp.tool()
+def check_field() -> dict[str, Any]:
+    """Drive through breakable obstacles, shortcuts and guarded doorways."""
+    return dict(load_game().field().items())
 
 
 @mcp.tool()

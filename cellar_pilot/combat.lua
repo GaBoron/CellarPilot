@@ -36,7 +36,7 @@ local function firingLane(map, seen, p, e, previous)
                 -- Try a different side first. With only one opening, move
                 -- closer in case the effective range was overestimated.
                 local cost=failed and 1000+d or effort
-                if d<=p.reach and abs(offset-adjust)<e.size+2 and cost<score then
+                if (e.nest or d>=p.size+e.size+6) and d<=p.reach and abs(offset-adjust)<e.size+2 and cost<score then
                     best={x=c.x+(horizontal and 0 or adjust),y=c.y+(horizontal and adjust or 0),
                         direction=step,steps=node.steps,effort=effort}
                     score=cost
@@ -47,13 +47,13 @@ local function firingLane(map, seen, p, e, previous)
     return best
 end
 
--- Only progress on this nest counts. Killing a spider or a new spawn
+-- Only progress on this target counts. Killing a spider or a new spawn
 -- changing the room's total HP must not hide an ineffective firing lane.
 local function trackLane(fight, target, lane)
-    local progress=fight.nests[target.id]
+    local progress=fight.lanes[target.id]
     if not progress then
         progress={}
-        fight.nests[target.id]=progress
+        fight.lanes[target.id]=progress
     end
     if progress.direction~=lane.direction or progress.hp~=target.hp then
         progress.direction,progress.hp=lane.direction,target.hp
@@ -69,17 +69,17 @@ end
 local function targetFor(map, seen, p, enemies, fight)
     local best, score, lane = nil, math.huge, nil
     for _, e in ipairs(enemies) do
-        if e.vulnerable then
+        if e.vulnerable or e.fixed then
             local dx, dy = abs(e.x-p.x), abs(e.y-p.y)
             local cost = max(dx,dy) + min(dx,dy)*1.8 + min(30,e.hp)
             if not visible(map, p.x, p.y, e.x, e.y) then cost = cost + 135 end
             local shot
-            if e.nest then
-                fight.nests=fight.nests or {}
-                local position=firingLane(map,seen,p,e,fight.nests[e.id])
+            if e.fixed then
+                fight.lanes=fight.lanes or {}
+                local position=firingLane(map,seen,p,e,fight.lanes[e.id])
                 if position then
                     -- Commit to the source unless another enemy is close.
-                    cost,shot=90+min(35,position.effort*0.25),position
+                    cost,shot=(e.vulnerable and 90 or 300)+min(35,position.effort*0.25),position
                 else
                     cost=cost+300
                 end
@@ -255,11 +255,12 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         else
             sy = y > p.y and 1 or -1
         end
+        if not target.vulnerable then sx,sy=0,0 end
         if escapeX then return escapeX,escapeY,sx,sy,true end
         if lane then
             -- Do not let the preferred standoff distance pull us back out
             -- of a short opening. Steering still dodges incoming threats.
-            trackLane(fight,target,lane)
+            if target.vulnerable then trackLane(fight,target,lane) end
             goal,target=lane,nil
         else
             local pivot = reposition(map,seen,p,target,enemies,fight)

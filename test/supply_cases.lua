@@ -138,6 +138,28 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p=setup(true)
     p.pill=PillColor.PILL_BLUE_BLUE
     start(nil)
+    p=setup(true)
+    p.pill=PillColor.PILL_BLUE_BLUE
+    function p:GetSoulHearts() return 2 end
+    start(consumable)
+    step()
+    assert(action()==nil)
+    p=setup(true)
+    p.pill=PillColor.PILL_BLUE_BLUE
+    function p:HasCollectible(id) return id==C.COLLECTIBLE_LUCKY_FOOT end
+    start(consumable)
+    p=setup(true)
+    p.pill=PillColor.PILL_BLUE_BLUE
+    function p:GetSoulHearts() return 4 end
+    function p:HasCollectible(id) return id==C.COLLECTIBLE_FALSE_PHD end
+    start(nil)
+    p=setup(false,{boss})
+    p.pill=PillColor.PILL_BLUE_BLUE
+    function p:GetSoulHearts() return 4 end
+    start(nil)
+    p=setup(true)
+    p.pill=PillColor.PILL_BLUE_BLUE
+    start(nil)
     pool.known,pool.effect=true,PillEffect.PILLEFFECT_HEALTH_DOWN
     step()
     assert(action()==nil)
@@ -199,6 +221,23 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p.active,p.charged=C.COLLECTIBLE_D6,true
     start(nil)
     quality=4
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(nil)
+    function room:GetType() return RoomType.ROOM_SHOP end
+    quality,pedestal.Price=1,15
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(nil)
+    function p:GetNumCoins() return 15 end
+    step()
+    assert(action()==item,"ignored affordable weak shop pedestal")
+    function room:GetType() return RoomType.ROOM_ANGEL end
+    quality,pedestal.Price=2,0
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(item)
+    quality=3
     p=setup(true,{pedestal})
     p.active,p.charged=C.COLLECTIBLE_D6,true
     start(nil)

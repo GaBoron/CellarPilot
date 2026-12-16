@@ -1,0 +1,225 @@
+return function(setup,entity,pickup,step,input,move,room,level,status,travel)
+    local A,K,R,G,V=ButtonAction,Keyboard,RoomType,GridEntityType,PickupVariant
+    local p,items,rocks,doors,layout,grid,kind,stage
+    function room:GetDoor(i) return doors[i] end
+    function room:GetType() return kind end
+    function room:GetGridEntity(i) return grid[i] end
+    function level:GetStage() return stage end
+    function level:GetRoomByIdx(i) return {SafeGridIndex=i,Data=layout[i]} end
+    local function start()
+        p,items,rocks=setup()
+        doors,layout,grid,kind,stage={},{},{},R.ROOM_DEFAULT,2
+        function p:GetNumCoins() return self.coins or 0 end
+        function p:GetNumBombs() return self.bombs or 2 end
+        function p:GetNumKeys() return self.keys or 0 end
+    end
+    local function gate(slot,id,t,open,sub)
+        layout[id]={Type=t,Subtype=sub or 0}
+        doors[slot]={Position=room:GetDoorSlotPosition(slot),TargetRoomIndex=id,TargetRoomType=t,
+            open=open,IsOpen=function(self) return self.open end,IsLocked=function(self) return not self.open end}
+    end
+    local function tile(i,t,v)
+        grid[i]={GetType=function() return t end,GetVariant=function() return v or 0 end}
+        rocks[i]=t~=G.GRID_SPIKES
+    end
+    local function slot(variant)
+        local e=entity(EntityType.ENTITY_SLOT,280,160,13)
+        e.InitSeed,e.Variant=501,variant
+        items[#items+1]=e
+    end
+    local function expect(label,key)
+        step(key)
+        assert(status():find(label,1,true),label.." expected, saw "..status())
+    end
+    local function run(frames,fn)
+        for i=1,frames do
+            step(i==1 and K.KEY_F8 or nil)
+            move(p.Size)
+            if fn(i,p.Position.X,p.Position.Y) then return end
+        end
+        error("timeout "..status().." at "..p.Position.X..","..p.Position.Y)
+    end
+    for _,t in ipairs({R.ROOM_CURSE,R.ROOM_CHALLENGE}) do
+        start()
+        layout[84]={Type=kind}
+        layout[85]={Type=R.ROOM_SECRET}
+        layout[98]={Type=t,Subtype=1}
+        local phase,bombs=0,0
+        run(610,function(_,x,y)
+            if input(A.ACTION_BOMB)==1 then
+                bombs=bombs+1
+                if phase==0 then
+                    assert(x>495)
+                    gate(2,85,R.ROOM_SECRET,true)
+                    phase=1
+                else
+                    assert(phase==2 and y>260)
+                    gate(3,98,t,true,1)
+                    phase=3
+                end
+            end
+            if phase==1 and x>524 then
+                kind,doors,phase=R.ROOM_SECRET,{},2
+                gate(0,84,R.ROOM_DEFAULT,true)
+                travel(85,40,160)
+            elseif phase==3 and y>284 then
+                kind,doors,phase=t,{},4
+                gate(1,85,R.ROOM_SECRET,true)
+                gate(0,97,R.ROOM_DEFAULT,true)
+                travel(98,280,240)
+            elseif phase==4 then
+                assert(x>36 and input(A.ACTION_BOMB)~=1)
+                return y<36 and bombs==2
+            end
+        end)
+    end
+    start()
+    kind=R.ROOM_CURSE
+    layout[85]={Type=R.ROOM_SECRET}
+    expect("Manual travel",K.KEY_F8)
+    start()
+    gate(0,83,R.ROOM_CURSE,true)
+    layout[96]={Type=R.ROOM_SECRET}
+    p.health=10
+    expect("Manual travel",K.KEY_F8)
+    start()
+    layout[85]={Type=R.ROOM_SUPERSECRET}
+    gate(1,71,R.ROOM_BOSS,true)
+    local bombs=0
+    run(240,function(_,x)
+        if input(A.ACTION_BOMB)==1 then
+            bombs=bombs+1
+            gate(2,85,R.ROOM_SUPERSECRET,true)
+        end
+        return bombs==1 and x>524
+    end)
+    for _,t in ipairs({G.GRID_ROCKT,G.GRID_ROCK_SS}) do
+        start()
+        tile(67,t)
+        local spent,delay=0,nil
+        run(390,function(frame,x,y)
+            if input(A.ACTION_BOMB)==1 then
+                spent=spent+1
+                assert(not delay and (x-280)^2+(y-160)^2<60^2)
+                p.bombs=2-spent
+                delay=frame+47
+            end
+            if frame==delay then
+                assert((x-280)^2+(y-160)^2>100^2,"failed to retreat")
+                delay=nil
+                if spent==(t==G.GRID_ROCKT and 1 or 2) then
+                    grid[67],rocks[67]=nil,nil
+                    items[1]=pickup(V.PICKUP_GRAB_BAG,280,160,3)
+                end
+            end
+            return items[1] and (x-280)^2+(y-160)^2<19^2
+        end)
+    end
+    for _,fire in ipairs({false,true}) do
+        start()
+        if fire then
+            items[1]=entity(EntityType.ENTITY_FIREPLACE,280,160,12)
+            items[1].HitPoints=6
+        else tile(67,G.GRID_POOP,3) end
+        local cleared=false
+        run(180,function(_,x,y)
+            if not cleared and input(A.ACTION_SHOOTRIGHT)==1 and math.abs(y-160)<12 then
+                assert(x<230)
+                rocks[67],grid[67]=nil,nil
+                items[1]=pickup(V.PICKUP_GRAB_BAG,280,160,33)
+                items[1].SubType=SackSubType.SACK_BLACK
+                cleared=true
+            end
+            return cleared and (x-280)^2+(y-160)^2<19^2
+        end)
+    end
+    local function barrier(t)
+        start()
+        for row=1,7 do rocks[row*15+7]=true end
+        tile(67,t)
+        items[1]=pickup(V.PICKUP_GRAB_BAG,400,160,92)
+    end
+    barrier(G.GRID_LOCK)
+    p.keys=1
+    expect("Manual travel",K.KEY_F8)
+    p.keys=2
+    expect("Key block")
+    barrier(G.GRID_ROCK)
+    expect("Open path",K.KEY_F8)
+    start()
+    local trinket=pickup(V.PICKUP_TRINKET,320,160,10)
+    items[1],trinket.SubType=trinket,TrinketType.TRINKET_CANCER
+    expect("Trinket",K.KEY_F8)
+    p.trinket=TrinketType.TRINKET_LUCKY_TOE
+    expect("Upgrade trinket")
+    p.trinket,trinket.SubType=trinket.SubType,p.trinket
+    expect("Manual travel")
+    start()
+    slot(2)
+    gate(2,85,R.ROOM_CHALLENGE,false,1)
+    p.health,p.Damage,p.active,p.charged=3,5,CollectibleType.COLLECTIBLE_YUM_HEART,true
+    local paid=false
+    run(230,function(_,x,y)
+        assert(input(A.ACTION_ITEM)~=1,"healed before entry")
+        if not paid and (x-280)^2+(y-160)^2<22^2 then
+            paid,p.health,doors[2].open=true,2,true
+        end
+        return paid and x>524
+    end)
+    kind,doors=R.ROOM_CHALLENGE,{}
+    travel(85,40,160)
+    step()
+    assert(input(A.ACTION_ITEM)==1,"failed to recover inside challenge room")
+    start()
+    gate(2,85,R.ROOM_CHALLENGE,false,0)
+    p.health=5
+    items[1]=pickup(V.PICKUP_HEART,280,160,1)
+    expect("Heal for challenge",K.KEY_F8)
+    p.health,doors[2].open,items[1]=6,true,nil
+    expect("Challenge")
+    start()
+    kind=R.ROOM_SHOP
+    slot(8)
+    p.coins=20
+    expect("Manual travel",K.KEY_F8)
+    p.coins=31
+    expect("Donate coin")
+    function Isaac.GetItemConfig()
+        return {GetCollectible=function() return {Type=ItemType.ITEM_PASSIVE,Quality=4} end}
+    end
+    local offer=pickup(V.PICKUP_COLLECTIBLE,400,160,77)
+    offer.Price,items[2],p.coins=15,offer,10
+    expect("Manual travel")
+    expect("Bank for item",K.KEY_F10)
+    start()
+    kind=R.ROOM_SHOP
+    items[1]=entity(EntityType.ENTITY_SHOPKEEPER,280,160,10)
+    p.bombs=1
+    expect("Manual travel",K.KEY_F8)
+    p.bombs=3
+    expect("Shopkeeper")
+    start()
+    gate(1,GridRooms.ROOM_SECRET_EXIT_IDX,R.ROOM_SECRET_EXIT,false)
+    p.health,p.keys,p.Damage=8,1,5
+    expect("Manual travel",K.KEY_F8)
+    p.keys=2
+    expect("Alt")
+    for _,speed in ipairs({0.85,1,1.3}) do
+        start()
+        p.Position.X,p.Position.Y,p.MoveSpeed=156,123,speed
+        for row=1,7 do
+            for col=1,13 do
+                if (row<=3 and col>=5) or (row>=4 and col<=4) then rocks[row*15+col]=true end
+            end
+        end
+        tile(50,G.GRID_SPIKES)
+        tile(64,G.GRID_SPIKES)
+        items[1]=pickup(V.PICKUP_COIN,320,200,32)
+        run(140,function(_,x,y)
+            assert((x-200)^2+(y-120)^2>25^2 and (x-160)^2+(y-160)^2>25^2,"touched spikes")
+            return (x-320)^2+(y-200)^2<18^2
+        end)
+    end
+    return {sides="pass",super="pass",rocks="pass",spikes="pass",trinkets="pass",sacks="pass",
+        obstacles="pass",payments="pass",healthGates="pass",downpour="pass"}
+end

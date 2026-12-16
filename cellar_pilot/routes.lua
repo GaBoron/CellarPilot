@@ -62,6 +62,11 @@ end
 function Routes.branch(door,state)
     local branch,route=door.branch,state.route
     if branch==route or (branch=="Hush" and route=="Void") then return -10 end
+    if route=="Auto" and branch=="Alt" and state.stage==S.STAGE1_2 and not state.alt
+        and state.autoUse and not state.role.fragile and state.role.hp>=7
+        and state.player.Damage>=4 and (not door.locked or state.freeDoor or state.keys>=2) then
+        return -7
+    end
     if route=="Beast" and branch=="Alt" and state.stage==S.STAGE3_2 and state.photo then return -9 end
     if route=="Mother" then
         if branch=="Alt" and (state.stage<=2 or (state.stage<=4 and state.fragment1)

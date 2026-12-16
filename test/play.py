@@ -19,10 +19,10 @@ async def main():
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
-            checks = ["check_controls", "check_decisions", "check_supplies", "check_routes"]
+            checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field"]
             assert set(names) == {"simulate", "benchmark", *checks}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
-                     "strafe", "volley", "floor", "siege", "gap"]
+                     "strafe", "volley", "floor", "siege", "gap", "crowd"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:
@@ -30,6 +30,7 @@ async def main():
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
                 # Cover all four openings, side entries, pits, spawns and intercepted shots.
                 tasks.append(("benchmark", {"scenario": "nest", "runs": 32}))
+                tasks.append(("benchmark", {"scenario": "mushroom"}))
             failures = []
             for name, arguments in tasks:
                 reply = await session.call_tool(name, arguments)

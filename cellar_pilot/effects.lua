@@ -63,6 +63,12 @@ Effects.cards = {
 }
 
 Effects.pills = {
+    [P.PILLEFFECT_48HOUR_ENERGY]={recharge=true},
+    [P.PILLEFFECT_SEE_FOREVER]={secrets=true},
+    [P.PILLEFFECT_SMALLER]={upgrade="smaller"},
+    [P.PILLEFFECT_PHEROMONES]={charm=true},
+    [P.PILLEFFECT_FRIENDS_TILL_THE_END]=summon,
+    [P.PILLEFFECT_INFESTED_QUESTION]=summon,
     [P.PILLEFFECT_FULL_HEALTH]=restore, [P.PILLEFFECT_BALLS_OF_STEEL]={soul=4},
     [P.PILLEFFECT_IM_DROWSY]=slow, [P.PILLEFFECT_PERCS]=resist,
     [P.PILLEFFECT_HEALTH_UP]=life, [P.PILLEFFECT_TEARS_UP]=tears,
@@ -153,7 +159,7 @@ function Effects.score(effect,ctx,reusable)
     local red=effect.red or (effect.multiply=="red" and ctx.red)
     if red and not ctx.freeHeal then
         local gain=min(ctx.missing,red)
-        if gain>0 and (ctx.critical or gain>=min(red,4)) then
+        if gain>0 and (ctx.critical or ctx.gateHeal or gain>=min(red,4)) then
             add((ctx.critical and 100 or 15)+gain*6,"heal")
         end
     end
@@ -161,6 +167,9 @@ function Effects.score(effect,ctx,reusable)
         add((ctx.critical and 100 or 22)+(effect.soul or effect.black)*5,"shield HP")
     end
     if effect.cleanse and ctx.cursed then add(30,"cleanse") end
+    if effect.recharge and ctx.needsCharge then add(54,"recharge") end
+    if effect.secrets and ctx.exploring then add(55,"secrets") end
+    if effect.charm and ctx.targets>=3 and ctx.hard then add(36,"charm") end
     if ctx.targets>0 and (ctx.hard or ctx.danger) then
         local remaining=ctx.total
         if effect.hit then

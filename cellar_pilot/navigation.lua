@@ -56,10 +56,48 @@ function Nav.waypoint(map, seen, p, goal)
     return nextCell
 end
 
+-- Cross the midpoint of two static spike tiles. Before committing, brake
+-- and cancel lateral drift. Keep the diagonal through the cell boundary.
+function Nav.cross(map,node,p,fight)
+    local line=fight.cross
+    if line then
+        local remaining=(line.x-p.x)*line.dx+(line.y-p.y)*line.dy
+        if remaining<16 or not map.cells[line.index] or p.hp<line.hp or line.frames<=0 then
+            fight.cross=nil
+            return 0,0
+        end
+        line.frames=line.frames-1
+        return line.dx,line.dy
+    end
+    local here=map.cells[Nav.index(map,p.x,p.y)]
+    local nextCell=node.first
+    if not here or not nextCell then return end
+    local dx,dy=(nextCell.x-here.x)/40,(nextCell.y-here.y)/40
+    if abs(dx)~=1 or abs(dy)~=1 then return end
+    local x,y=p.x+3*p.vx-here.x,p.y+3*p.vy-here.y
+    local function brake(delta)
+        if abs(delta)<=0.51*p.speed then return 0 end
+        return delta>0 and -1 or 1
+    end
+    local mx,my=brake(x),brake(y)
+    if mx~=0 or my~=0 or abs(p.vx)+abs(p.vy)>0.8 then return mx,my end
+    if abs(dx*x-dy*y)>p.speed*0.51 then return (dx*x>dy*y and -dx or dx),0 end
+    fight.cross={x=nextCell.x,y=nextCell.y,dx=dx,dy=dy,hp=p.hp,frames=32,
+        index=Nav.index(map,nextCell.x,nextCell.y)}
+    return dx,dy
+end
+
 -- Search the observed room graph for the nearest unexplored branch.
 -- Entering a large room through different cells still uses its SafeGridIndex.
 function Nav.chooseDoor(graph, current, doors, state)
     graph[current] = doors
+    -- Never use the spiked exit when a bombed passage is open. This
+    -- applies even after the side room is cleared and already in the graph.
+    if state.room==RoomType.ROOM_CURSE or state.room==RoomType.ROOM_CHALLENGE then
+        for _,door in ipairs(doors) do
+            if door.kind==RoomType.ROOM_SECRET and not door.locked then return door,-12 end
+        end
+    end
     local visited = {[current]=true}
     local queue = {{id=current}}
     local candidates, needsKey = {}, false
@@ -70,7 +108,9 @@ function Nav.chooseDoor(graph, current, doors, state)
         for _, door in ipairs(graph[entry.id]) do
             local id = door.id
             -- Keep locked branches in memory when a key is found elsewhere.
-            if door.locked and not state.unlock and not graph[id] then
+            if door.kind==RoomType.ROOM_CURSE and not door.side and state.progress.floor.secret[id] then
+                -- The secret side is also the only allowed return path.
+            elseif door.locked and not state.unlock and not graph[id] then
                 needsKey = state.seekKey
             elseif not visited[id] and (not door.locked or state.unlock) then
                 local first = entry.first or door

@@ -11,7 +11,7 @@ end
 local function entity(kind,x,y,size)
     local e = {Type=kind,Position=vec(x,y),Velocity=vec(0,0),Size=size,Variant=0}
     function e:IsActiveEnemy() return self.Type==10 or self.Type==EntityType.ENTITY_NEST
-        or self.Type==EntityType.ENTITY_SPIDER end
+        or self.Type==EntityType.ENTITY_SPIDER or self.Type==EntityType.ENTITY_MUSHROOM end
     function e:IsVulnerableEnemy() return true end
     function e:IsBoss() return self.boss==true end
     function e:HasEntityFlags() return false end
@@ -45,9 +45,11 @@ function level:GetCurrentRoomDesc() return {SafeGridIndex=roomId} end
 function level:GetCurrentRoomIndex() return roomId end
 function level:GetStageType() return StageType.STAGETYPE_ORIGINAL end
 function level:GetCurses() return 0 end
+function level:GetStateFlag() return false end
 function level:GetStage() return 1 end
 function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
 function room:GetRoomShape() return RoomShape.ROOMSHAPE_1x1 end
+function room:IsDoorSlotAllowed(slot) return slot<4 end
 function room:IsMirrorWorld() return false end
 function room:GetDoorSlotPosition(slot)
     return ({vec(0,160),vec(280,0),vec(560,160),vec(280,320)})[slot+1]
@@ -62,6 +64,9 @@ function room:GetGridCollision(i)
     return rocks[i] and 3 or 0
 end
 function room:GetGridEntity(i)
+    if rocks[i]=="mushroom" then
+        return {GetType=function() return GridEntityType.GRID_ROCK_ALT end,State=0}
+    end
     if exit and i==67 then
         return {GetType=function() return GridEntityType.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
     end
@@ -93,6 +98,8 @@ local function init()
         return {HasNullEffect=function() return self.ghost==true end}
     end
     function player:GetTrinketMultiplier() return 0 end
+    function player:GetMaxTrinkets() return 1 end
+    function player:GetTrinket() return self.trinket or 0 end
     function player:HasTrinket() return false end
     function player:HasCollectible() return false end
     player.health=6
@@ -167,8 +174,9 @@ function api.check()
     assert(input(A.ACTION_SHOOTRIGHT)==1)
     door,clear=false,true
     entities={entity(EntityType.ENTITY_FIREPLACE,400,200,15)}
+    entities[1].Variant=4
     step(Keyboard.KEY_F7)
-    assert(input(A.ACTION_RIGHT)==nil, "manual travel should release input near fires")
+    assert(input(A.ACTION_RIGHT)==nil, "manual travel should release input near white fire")
     step(Keyboard.KEY_F8)
     assert(input(0)==nil)
     count=2
@@ -235,6 +243,22 @@ function api.supplies()
         return player
     end
     return dofile(testroot.."/supply_cases.lua")(setup,entity,pickup,step,input,move,room,game)
+end
+
+function api.field()
+    local function setup(items)
+        init()
+        clear,entities,roomId=true,items or {},84
+        function player:CanPickRedHearts() return self.health<self:GetMaxHearts() end
+        return player,entities,rocks
+    end
+    local function travel(i,x,y)
+        roomId=i
+        player.Position,player.Velocity=vec(x,y),vec(0,0)
+        cb[C.MC_POST_NEW_ROOM]()
+    end
+    return dofile(testroot.."/field_cases.lua")(setup,entity,pickup,step,input,move,room,level,
+        function() return status end,travel)
 end
 
 function api.routes()
@@ -507,10 +531,12 @@ function api.run(mode,seed,limit,interval)
     local trace, tears, hits, lastHit, lastShot = {},{},0,-50,-15
     local route = mode=="route" or mode=="maze"
     local boss = mode=="boss"
-    local moving = mode=="strafe"
+    local crowd=mode=="crowd"
+    local moving = mode=="strafe" or crowd
     local volley = mode=="volley"
     local floor = mode=="floor"
-    local complex = moving or volley or floor or mode=="nest"
+    local mushroom=mode=="mushroom"
+    local complex = moving or volley or floor or mode=="nest" or mushroom
     local shots,landed,flicks=0,0,0
     function player:HasWeaponType(kind) return kind==WeaponType.WEAPON_TEARS end
     function player:GetTearMovementInheritance()
@@ -522,6 +548,7 @@ function api.run(mode,seed,limit,interval)
         player.TearRange=math.random(180,310)
     end
     local foes = (route or floor) and 0 or ((mode=="crossfire" or moving) and 2 or 1)
+    if crowd then foes=6 end
     local coin,unlocked,reward,bossLoot
     if floor then floorLayout(seed%4) end
     if route then
@@ -533,11 +560,20 @@ function api.run(mode,seed,limit,interval)
         for row=2,6 do rocks[row*15+7]=true end
     end
     local nest,opening,intercept,killFrame
-    if mode=="nest" then nest,opening,intercept=nestLayout(seed) end
+    if mode=="nest" or mushroom then nest,opening,intercept=nestLayout(seed) end
+    if mushroom then
+        nest.Type,nest.HitPoints=EntityType.ENTITY_MUSHROOM,23
+        for i,block in pairs(rocks) do if block==true then rocks[i]="mushroom" end end
+    end
     for i=1,nest and 0 or foes do
         local e=entity(10,math.random(360,500),math.random(42,278),boss and 24 or 13)
         e.HitPoints=(boss or volley) and 15 or 4
         if moving then e.Velocity.Y=i==1 and 2.1 or -2.1 end
+        if crowd then
+            e.Position=vec(250+i*42,math.random(50,270))
+            e.Velocity.Y=(i%2==0 and -1 or 1)*math.random(14,31)/10
+            e.HitPoints,e.InitSeed=3,i
+        end
         entities[i]=e
     end
     local p=player.Position
@@ -590,7 +626,14 @@ function api.run(mode,seed,limit,interval)
         end
     end
     for frame=1,limit do
-        if nest and not killFrame and seed%16>=8 and frame%85==45 then
+        if mushroom and frame%70==45 then
+            for j=0,3 do
+                local a=math.pi*(j/2+(frame%140==45 and 0 or 0.25))
+                local b=entity(9,nest.Position.X,nest.Position.Y,5)
+                b.Velocity=vec(5*math.cos(a),5*math.sin(a))
+                entities[#entities+1]=b
+            end
+        elseif nest and not mushroom and not killFrame and seed%16>=8 and frame%85==45 then
             local spider=entity(EntityType.ENTITY_SPIDER,opening.X,opening.Y,8)
             spider.HitPoints=2
             entities[#entities+1]=spider
@@ -641,7 +684,8 @@ function api.run(mode,seed,limit,interval)
                         landed=landed+1
                         local lateral=t.horizontal and e.Position.Y-t.origin.Y or e.Position.X-t.origin.X
                         if math.abs(lateral)>e.Size+5 then flicks=flicks+1 end
-                        e.HitPoints=e.HitPoints-(nest and player.Damage or 1)
+                        local scale=mushroom and frame%70<40 and 0.25 or 1
+                        e.HitPoints=e.HitPoints-(nest and player.Damage or 1)*scale
                         table.remove(tears,k)
                         break
                     end
@@ -656,7 +700,7 @@ function api.run(mode,seed,limit,interval)
                 if e.HitPoints<=0 then
                     table.remove(entities,i)
                     foes=foes-1
-                    if e==nest then
+                    if e==nest and not mushroom then
                         killFrame=frame
                         local spider=entity(EntityType.ENTITY_SPIDER,opening.X,opening.Y,10)
                         spider.HitPoints=6
@@ -673,6 +717,8 @@ function api.run(mode,seed,limit,interval)
                             table.insert(entities,1,bossLoot)
                         end
                     end
+                elseif mushroom and e==nest then
+                    if d<10+e.Size then hit() end
                 elseif e~=nest then
                     if d<10+e.Size then hit() end
                     local dx,dy=(p.X-q.X)/d,(p.Y-q.Y)/d
@@ -688,7 +734,7 @@ function api.run(mode,seed,limit,interval)
                             if q.Y<44 or q.Y>276 then v.Y=-v.Y end
                             q.Y=q.Y+v.Y
                         end
-                        if frame%((boss or volley) and 19 or 32)==0 then
+                        if frame%((boss or volley) and 19 or 32)==0 and (not crowd or i%3==0) then
                             local fan=volley and 2 or 0
                             for j=-fan,fan do
                                 local c,s=math.cos(j*0.24),math.sin(j*0.24)

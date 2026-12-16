@@ -1,6 +1,7 @@
 -- Map information is read-only. All payments, doors and grid interactions
 -- happen through walking or a single normal input, with a way out planned first.
 local Nav=include("navigation")
+local Gates=include("gates")
 local O={}
 local C,R,G=CollectibleType,RoomType,GridEntityType
 local directions={{-1,0},{0,-1},{1,0},{0,1}}
@@ -13,7 +14,7 @@ local function candidate(state,goals,x,y,label,key,rank,action)
     key=state.index.."/"..key
     if state.progress.floor.tried[key] then return false end
     goals[#goals+1]={x=x,y=y,label=label,key=key,rank=rank,action=action,
-        collect=true,protect=true}
+        collect=true,protect=action.resource~=nil}
     return true
 end
 
@@ -36,6 +37,15 @@ end
 function O.machine(s,map,goals,e)
     local x,y=e.Position.X,e.Position.Y
     local label,resource=payment(s,e.Variant)
+    if s and s.autoUse and e.Variant==8 and s.room==R.ROOM_SHOP and not s.racing and not s.greed
+        and s.progress.bank=="Save" and s.coins>=30 and not s.role.twins then
+        label,resource="Donate coin","coins"
+    end
+    if s and s.lowGate then
+        label,resource=nil,nil
+        if s.payAt==e.InitSeed then label,resource="Pay for challenge","hp" end
+    end
+    if s and s.normalGate and resource=="hp" then label=nil end
     if label and candidate(s,goals,x,y,label,"slot"..e.InitSeed,65,{resource=resource}) then return end
     map.cells[Nav.index(map,x,y)]=nil
 end
@@ -50,6 +60,9 @@ local function bomb(s,reserve)
     return {source="Bomb",id=1,action=ButtonAction.ACTION_BOMB}
 end
 
+O.bomb=bomb
+O.candidate=candidate
+
 local function active(s,id)
     if s.player:GetActiveItem(0)==id and not s.player:NeedsCharge(0) then
         return {source="Item",id=id,action=ButtonAction.ACTION_ITEM}
@@ -62,23 +75,11 @@ local function card(s,id)
     end
 end
 
-local function adjacent(i,d)
-    local x,y=i%13+d[1],math.floor(i/13)+d[2]
-    if x>=0 and x<13 and y>=0 and y<13 then return y*13+x end
-end
-
-local function neighbor(level,i,d)
-    local n=adjacent(i,d)
-    if not n then return end
-    local desc=level:GetRoomByIdx(n)
-    return n,desc and desc.Data and desc.Data.Type,desc and desc.VisitedCount or 0
-end
-
 local function bridge(level,i)
     local found=false
-    for _,d in ipairs(directions) do
-        local _,kind,visits=neighbor(level,i,d)
-        if kind==R.ROOM_ULTRASECRET and visits==0 then found=true end
+    for slot=0,3 do
+        local _,kind,desc=Gates.neighbor(level,i,slot)
+        if kind==R.ROOM_ULTRASECRET and (desc.VisitedCount or 0)==0 then found=true end
         if kind==R.ROOM_BOSS or kind==R.ROOM_CURSE or kind==R.ROOM_SECRET
             or kind==R.ROOM_SUPERSECRET then return false end
     end
@@ -86,22 +87,36 @@ local function bridge(level,i)
 end
 
 local function walls(s,room,level,goals)
-    if s.index<0 or s.index>=169 or s.racing or s.room==R.ROOM_BOSS
-        or room:GetRoomShape()~=RoomShape.ROOMSHAPE_1x1 then return end
+    if s.index<0 or s.index>=169 or s.racing or s.lowGate or s.mirror or s.room==R.ROOM_BOSS
+        or s.room==R.ROOM_CURSE or s.room==R.ROOM_CHALLENGE then return end
+    local shape=room:GetRoomShape()
+    local wide=shape==6 or shape==7 or shape>=8
+    local tall=shape==4 or shape==5 or shape>=8
     local red=active(s,C.COLLECTIBLE_RED_KEY)
         or (s.route~="Beast" and card(s,Card.CARD_CRACKED_KEY))
     local spend=bomb(s,s.reserveBombs)
     if not spend and not red then return end
-    for j,d in ipairs(directions) do
-        local slot=j-1
+    for slot=0,7 do
+        local side=slot%4
+        local d=directions[side+1]
         local door=room:GetDoor(slot)
-        local n,kind,visits=neighbor(level,s.index,d)
-        if n and visits==0 and not (door and door:IsOpen()) then
+        local source=s.index
+        if (side==2 and wide) or (slot>=4 and side%2==1) then source=source+1 end
+        if (side==3 and tall) or (slot>=4 and side%2==0) then source=source+13 end
+        local n,kind,desc=Gates.neighbor(level,source,side)
+        if door and door.TargetRoomIndex>=0 then
+            n=door.TargetRoomIndex
+            desc=level:GetRoomByIdx(n)
+            kind=desc.Data and desc.Data.Type or door.TargetRoomType
+        end
+        if n and (not desc or (desc.VisitedCount or 0)==0) and not (door and door:IsOpen())
+            and (door or room:IsDoorSlotAllowed(slot)) then
             local pos=room:GetDoorSlotPosition(slot)
             local x,y=pos.X-40*d[1],pos.Y-40*d[2]
-            if spend and (kind==R.ROOM_SECRET or kind==R.ROOM_SUPERSECRET) then
-                candidate(s,goals,x,y,kind==R.ROOM_SECRET and "Secret" or "Super secret",
-                    "wall"..slot,60,spend)
+            local super=kind==R.ROOM_SUPERSECRET
+            if spend and (super or kind==R.ROOM_SECRET or Gates.side(s,kind)) then
+                local label=super and "Super secret" or kind==R.ROOM_SECRET and "Secret" or "Side passage"
+                candidate(s,goals,x,y,label,"wall"..slot,super and 44 or 50,spend)
             elseif red and not door and not kind and bridge(level,n) then
                 candidate(s,goals,x,y,"Red key","wall"..slot,55,red)
             end
@@ -208,6 +223,7 @@ function O.act(s,p,goal,map,goals,fight,frame)
         local paid=balance(s,pending.resource)<pending.before
         if paid or frame>=pending.stop or not goal or goal.key~=pending.key then
             if paid and pending.sacrifice then floor.sacrifices=floor.sacrifices+1 end
+            if paid and pending.gate then floor.paidGate,floor.gateUntil=pending.gate,frame+50 end
             floor.tried[pending.key]=true
             fight.payment=nil
             fight.retreat,fight.untilFrame=pending.retreat,frame+35
@@ -222,16 +238,21 @@ function O.act(s,p,goal,map,goals,fight,frame)
             local away=retreat(map,goals,goal,p,85)
             if not away then floor.tried[goal.key]=true return end
             fight.payment={resource=a.resource,before=balance(s,a.resource),key=goal.key,
-                sacrifice=a.sacrifice,stop=frame+24,retreat=away}
+                sacrifice=a.sacrifice,gate=s.lowGate,stop=frame+24,retreat=away}
         end
     elseif distance<=14^2 then
-        floor.tried[goal.key]=true
-        if a.touch then return goal end
+        if a.touch then floor.tried[goal.key]=true return goal end
         if a.source=="Bomb" then
             local away=retreat(map,goals,goal,p,145)
-            if not away then return end
+            if not away then return nil,nil,true end
+            for _,e in ipairs(map.bystanders) do
+                local pos=e.Position
+                if e.InitSeed~=a.bank and (p.x-pos.X)^2+(p.y-pos.Y)^2<105^2 then return nil,nil,true end
+            end
             fight.retreat,fight.untilFrame=away,frame+55
         end
+        floor.tried[goal.key]=true
+        if a.keeper then floor.keeper=true end
         a.kind=goal.label
         fight.nextUse=frame+8
         return goal,a

@@ -20,13 +20,17 @@ function World.player(player)
     p.speed = math.max(2.5, player.MoveSpeed*5.5)
     p.shot = math.max(5,player.ShotSpeed*10)
     p.range = math.max(85,math.min(175,player.TearRange*0.68))
+    p.reach = player.TearRange
     -- GetDamageCooldown reports render frames, twice the logic frame rate.
     p.immune = math.floor(player:GetDamageCooldown()/2)
     p.shield = player:HasInvincibility() and p.immune==0
     p.role=Character.read(player)
     p.hp,p.canTrade=p.role.hp,p.role.canTrade
-    if p.role.id==PlayerType.PLAYER_AZAZEL then p.range=math.min(p.range,100) end
-    if p.role.id==PlayerType.PLAYER_THEFORGOTTEN then p.range=70 end
+    if p.role.id==PlayerType.PLAYER_AZAZEL then
+        p.range,p.reach=math.min(p.range,100),math.min(p.reach,125)
+    elseif p.role.id==PlayerType.PLAYER_THEFORGOTTEN then
+        p.range,p.reach=70,85
+    end
     return p
 end
 
@@ -178,7 +182,14 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
             b.kind,b.boss,b.variant = kind,e:IsBoss(),variant
             b.buffer, b.weight = 47, 0.19
-            enemies[#enemies+1], threats[#threats+1] = b, b
+            enemies[#enemies+1]=b
+            -- A nest spawns threats but does no contact damage itself.
+            b.nest=kind==Entity.ENTITY_NEST
+            if b.nest then
+                b.id=e.InitSeed
+            else
+                threats[#threats+1]=b
+            end
         end
     end
     Routes.observe(progress,room,level,enemies)

@@ -9,7 +9,8 @@ local function distance(a,b)
 end
 local function entity(kind,x,y,size)
     local e = {Type=kind,Position=vec(x,y),Velocity=vec(0,0),Size=size,Variant=0}
-    function e:IsActiveEnemy() return self.Type == 10 end
+    function e:IsActiveEnemy() return self.Type==10 or self.Type==EntityType.ENTITY_NEST
+        or self.Type==EntityType.ENTITY_SPIDER end
     function e:IsVulnerableEnemy() return true end
     function e:IsBoss() return self.boss==true end
     function e:HasEntityFlags() return false end
@@ -56,6 +57,7 @@ function room:GetGridPosition(i) return vec(i%15*40,math.floor(i/15)*40) end
 function room:IsPositionInRoom(p) return p.X>=20 and p.X<540 and p.Y>=20 and p.Y<300 end
 function room:GetGridCollision(i)
     if not self:IsPositionInRoom(self:GetGridPosition(i)) then return 4 end
+    if rocks[i]=="pit" then return GridCollisionClass.COLLISION_PIT end
     return rocks[i] and 3 or 0
 end
 function room:GetGridEntity(i)
@@ -464,6 +466,39 @@ local function siege(seed,limit,interval,gap)
     return finish("trapped")
 end
 
+-- A one-tile opening faces away from the starting side. A pit in some
+-- openings blocks walking but leaves a straight shot from the far side.
+local function nestLayout(seed)
+    local dir=({{1,0},{0,1},{-1,0},{0,-1}})[seed%4+1]
+    local dx,dy=dir[1],dir[2]
+    local offset=math.random(-8,8)
+    local nest=entity(EntityType.ENTITY_NEST,280+dy*offset,160+dx*offset,14)
+    nest.HitPoints,nest.InitSeed=20,seed
+    entities[1]=nest
+    player.Position=vec(280-dx*120+dy*40,160-dy*120+dx*40)
+    for h=-1,1 do
+        for w=-1,1 do
+            if (h~=0 or w~=0) and (w~=dx or h~=dy) then rocks[67+h*15+w]=true end
+        end
+    end
+    local stride=15*dy+dx
+    if seed%8>=4 then
+        rocks[67+stride]="pit"
+    else
+        -- The only firing tile is beside the nest, reached from the side.
+        rocks[67+2*stride]=true
+        rocks[67+stride+15*dx+dy]=nil
+    end
+    -- A non-grid obstruction can intercept tears in an apparently clear
+    -- lane. The second opening still works if the pilot changes sides.
+    local intercept
+    if seed%32>=16 then
+        intercept=67-stride
+        rocks[intercept]="pit"
+    end
+    return nest,vec(280+dx*80+dy*40,160+dy*80+dx*40),intercept
+end
+
 function api.run(mode,seed,limit,interval)
     init()
     math.randomseed(seed)
@@ -474,7 +509,7 @@ function api.run(mode,seed,limit,interval)
     local moving = mode=="strafe"
     local volley = mode=="volley"
     local floor = mode=="floor"
-    local complex = moving or volley or floor
+    local complex = moving or volley or floor or mode=="nest"
     if complex then
         player.MoveSpeed=math.random(85,145)/100
         player.TearRange=math.random(180,310)
@@ -490,7 +525,9 @@ function api.run(mode,seed,limit,interval)
     if mode=="pillars" or mode=="maze" or volley then
         for row=2,6 do rocks[row*15+7]=true end
     end
-    for i=1,foes do
+    local nest,opening,intercept,killFrame
+    if mode=="nest" then nest,opening,intercept=nestLayout(seed) end
+    for i=1,nest and 0 or foes do
         local e=entity(10,math.random(360,500),math.random(42,278),boss and 24 or 13)
         e.HitPoints=(boss or volley) and 15 or 4
         if moving then e.Velocity.Y=i==1 and 2.1 or -2.1 end
@@ -499,7 +536,7 @@ function api.run(mode,seed,limit,interval)
     local p=player.Position
     local function finish(result)
         return {result=result,seed=seed,frames=tick,hits=hits,foes=foes,
-            x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId},trace
+            x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId,nestKilled=killFrame},trace
     end
     local function hit()
         if tick-lastHit>30 then
@@ -545,6 +582,12 @@ function api.run(mode,seed,limit,interval)
         end
     end
     for frame=1,limit do
+        if nest and not killFrame and seed%16>=8 and frame%85==45 then
+            local spider=entity(EntityType.ENTITY_SPIDER,opening.X,opening.Y,8)
+            spider.HitPoints=2
+            entities[#entities+1]=spider
+            foes=foes+1
+        end
         step(frame==1 and Keyboard.KEY_F8 or nil)
         move(complex and player.Size)
         if floor and clear and not exit then
@@ -573,12 +616,13 @@ function api.run(mode,seed,limit,interval)
             local t=tears[k]
             local q=t.pos
             q.X,q.Y,t.age=q.X+t.vx,q.Y+t.vy,t.age+1
-            if blocked(q.X,q.Y) or t.age*10>player.TearRange then
+            local tile=math.floor(q.Y/40+0.5)*15+math.floor(q.X/40+0.5)
+            if tile==intercept or (blocked(q.X,q.Y) and rocks[tile]~="pit") or t.age*10>player.TearRange then
                 table.remove(tears,k)
             else
                 for _,e in ipairs(entities) do
-                    if e.Type==10 and distance(e.Position,q)<e.Size+5 then
-                        e.HitPoints=e.HitPoints-1
+                    if e:IsActiveEnemy() and distance(e.Position,q)<e.Size+5 then
+                        e.HitPoints=e.HitPoints-(nest and player.Damage or 1)
                         table.remove(tears,k)
                         break
                     end
@@ -589,10 +633,17 @@ function api.run(mode,seed,limit,interval)
             local e=entities[i]
             local q,v=e.Position,e.Velocity
             local d=math.max(1,distance(p,q))
-            if e.Type==10 then
+            if e:IsActiveEnemy() then
                 if e.HitPoints<=0 then
                     table.remove(entities,i)
                     foes=foes-1
+                    if e==nest then
+                        killFrame=frame
+                        local spider=entity(EntityType.ENTITY_SPIDER,opening.X,opening.Y,10)
+                        spider.HitPoints=6
+                        entities[#entities+1]=spider
+                        foes=foes+1
+                    end
                     if foes==0 then
                         if not boss then return finish("win") end
                         clear,exit=true,true
@@ -603,10 +654,14 @@ function api.run(mode,seed,limit,interval)
                             table.insert(entities,1,bossLoot)
                         end
                     end
-                else
+                elseif e~=nest then
                     if d<10+e.Size then hit() end
                     local dx,dy=(p.X-q.X)/d,(p.Y-q.Y)/d
-                    if mode=="pursuit" then
+                    if e.Type==EntityType.ENTITY_SPIDER then
+                        v.X,v.Y=dx*1.5,dy*1.5
+                        if not blocked(q.X+v.X,q.Y) then q.X=q.X+v.X end
+                        if not blocked(q.X,q.Y+v.Y) then q.Y=q.Y+v.Y end
+                    elseif mode=="pursuit" then
                         v.X,v.Y=dx*2,dy*2
                         q.X,q.Y=q.X+v.X,q.Y+v.Y
                     else
@@ -634,7 +689,7 @@ function api.run(mode,seed,limit,interval)
         if hits>=6 then return finish("dead") end
         if interval>0 and frame%interval==0 then
             local foe=entities[1]
-            local target=foe and foe.Type==10 and string.format(" enemy=(%.0f,%.0f) hp=%d",
+            local target=foe and foe:IsActiveEnemy() and string.format(" enemy=(%.0f,%.0f) hp=%.1f",
                 foe.Position.X,foe.Position.Y,foe.HitPoints) or ""
             trace[#trace+1]=string.format("%d room=%d %s (%d,%d) hp=%d aim=%d,%d%s",frame,roomId,status,
                 math.floor(p.X),math.floor(p.Y),6-hits,sx,sy,target)

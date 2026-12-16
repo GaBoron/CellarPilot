@@ -28,6 +28,8 @@ async def main():
             else:
                 tasks = [(check, {}) for check in checks]
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
+                # Cover all four openings, side entries, pits, spawns and intercepted shots.
+                tasks.append(("benchmark", {"scenario": "nest", "runs": 32}))
             failures = []
             for name, arguments in tasks:
                 reply = await session.call_tool(name, arguments)

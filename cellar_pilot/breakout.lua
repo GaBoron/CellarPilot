@@ -67,9 +67,11 @@ end
 function Breakout.move(map,p,enemies,threats,fight)
     local close,nearest=0,math.huge
     for _,e in ipairs(enemies) do
-        local gap=sqrt((p.x-e.x)^2+(p.y-e.y)^2)-p.size-e.size
-        if gap<32 then close=close+1 end
-        nearest=min(nearest,gap)
+        if not e.nest then
+            local gap=sqrt((p.x-e.x)^2+(p.y-e.y)^2)-p.size-e.size
+            if gap<32 then close=close+1 end
+            nearest=min(nearest,gap)
+        end
     end
     if close==0 and (not fight.lane or nearest>50) then
         fight.lane,fight.pinned,fight.blocked=nil,0,false

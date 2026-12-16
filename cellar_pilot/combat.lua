@@ -12,17 +12,81 @@ local function visible(map, x, y, tx, ty)
     return true
 end
 
-local function targetFor(map, p, enemies)
-    local best, score = nil, math.huge
+-- Trace outwards from a fixed target along the four actual shot axes.
+-- A pit can carry a tear without providing a place to stand. A solid tile
+-- ends the lane, even when a diagonal line past its corner looks clear.
+local function firingLane(map, seen, p, e, previous)
+    local center=Nav.index(map,e.x,e.y)
+    local best,score=nil,math.huge
+    for _,step in ipairs({1,-1,map.width,-map.width}) do
+        local horizontal=abs(step)==1
+        local failed=previous and previous.failed==step
+        for n=1,math.ceil(p.reach/40) do
+            local i=center+step*n
+            if map.solid[i]~=false then break end
+            local node=seen[i]
+            if node then
+                local c=node.cell
+                local d=horizontal and abs(c.x-e.x) or abs(c.y-e.y)
+                local offset=horizontal and e.y-c.y or e.x-c.x
+                -- Stay inside the walkable strip, even for an off-centre nest.
+                local adjust=max(-8,min(8,offset))
+                local effort=node.steps*12+abs(d-p.range)*0.55+max(0,85-d)
+                -- Try a different side first. With only one opening, move
+                -- closer in case the effective range was overestimated.
+                local cost=failed and 1000+d or effort
+                if d<=p.reach and abs(offset-adjust)<e.size+2 and cost<score then
+                    best={x=c.x+(horizontal and 0 or adjust),y=c.y+(horizontal and adjust or 0),
+                        direction=step,steps=node.steps,effort=effort}
+                    score=cost
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- Only progress on this nest counts. Killing a spider or a new spawn
+-- changing the room's total HP must not hide an ineffective firing lane.
+local function trackLane(fight, target, lane)
+    local progress=fight.nests[target.id]
+    if not progress then
+        progress={}
+        fight.nests[target.id]=progress
+    end
+    if progress.direction~=lane.direction or progress.hp~=target.hp then
+        progress.direction,progress.hp=lane.direction,target.hp
+        progress.stalled=0
+    end
+    if lane.steps>0 then return end
+    progress.stalled=progress.stalled+1
+    if progress.stalled>=90 then
+        progress.failed,progress.stalled=lane.direction,0
+    end
+end
+
+local function targetFor(map, seen, p, enemies, fight)
+    local best, score, lane = nil, math.huge, nil
     for _, e in ipairs(enemies) do
         if e.vulnerable then
             local dx, dy = abs(e.x-p.x), abs(e.y-p.y)
             local cost = max(dx,dy) + min(dx,dy)*1.8 + min(30,e.hp)
             if not visible(map, p.x, p.y, e.x, e.y) then cost = cost + 135 end
-            if cost < score then best, score = e, cost end
+            local shot
+            if e.nest then
+                fight.nests=fight.nests or {}
+                local position=firingLane(map,seen,p,e,fight.nests[e.id])
+                if position then
+                    -- Commit to the source unless another enemy is close.
+                    cost,shot=90+min(35,position.effort*0.25),position
+                else
+                    cost=cost+300
+                end
+            end
+            if cost < score then best, score, lane = e, cost, shot end
         end
     end
-    return best
+    return best,lane
 end
 
 local function lead(p, e)
@@ -152,7 +216,7 @@ local function reposition(map, seen, p, target, enemies, fight)
 end
 
 function Combat.plan(map, seen, p, enemies, threats, goal, fight)
-    local target = targetFor(map,p,enemies)
+    local target,lane = targetFor(map,seen,p,enemies,fight)
     local escapeX,escapeY = Breakout.move(map,p,enemies,threats,fight)
     local sx, sy = 0, 0
     if target then
@@ -163,9 +227,16 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
             sy = y > p.y and 1 or -1
         end
         if escapeX then return escapeX,escapeY,sx,sy,true end
-        local pivot = reposition(map,seen,p,target,enemies,fight)
-        goal = pivot or firingPosition(map,seen,p,target)
-        if pivot then target = nil end
+        if lane then
+            -- Do not let the preferred standoff distance pull us back out
+            -- of a short opening. Steering still dodges incoming threats.
+            trackLane(fight,target,lane)
+            goal,target=lane,nil
+        else
+            local pivot = reposition(map,seen,p,target,enemies,fight)
+            goal = pivot or firingPosition(map,seen,p,target)
+            if pivot then target = nil end
+        end
     elseif escapeX then return escapeX,escapeY,0,0,true end
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
     local mx, my = steer(map,p,dest,target,threats)

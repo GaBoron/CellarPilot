@@ -255,9 +255,36 @@ function api.catalog()
     return dofile(testroot.."/catalog_cases.lua")()
 end
 
-function api.inventoryMatrix(id)
+-- Selected starting grants from the REPENTOGON Achievement enum.
+-- The regular benchmark keeps the same empty inventory for every role.
+local function grants(id,flags)
+    if not flags then return end
+    local function has(n) return flags:find(","..n..",",1,true)~=nil end
+    local T,C,R=PlayerType,CollectibleType,TrinketType
+    if id==T.PLAYER_ISAAC and has(29) then player.active=C.COLLECTIBLE_D6
+    elseif id==T.PLAYER_CAIN and has(245) then player.trinket=R.TRINKET_PAPER_CLIP
+    elseif id==T.PLAYER_EVE and has(248) then player.active=C.COLLECTIBLE_RAZOR_BLADE
+    elseif id==T.PLAYER_KEEPER then
+        if has(191) then function player:GetNumCoins() return 1 end end
+        if has(236) then player.active=C.COLLECTIBLE_WOODEN_NICKEL end
+        if has(237) then player.trinket=R.TRINKET_STORE_KEY end
+    elseif id==T.PLAYER_SAMSON and has(334) then player.trinket=R.TRINKET_CHILDS_HEART
+    elseif id==T.PLAYER_LAZARUS and has(331) then
+        function player:HasCollectible(n) return n==C.COLLECTIBLE_ANEMIC end
+    elseif id==T.PLAYER_THELOST and has(250) then
+        local effects=player:GetEffects()
+        function effects:HasCollectibleEffect(n) return n==C.COLLECTIBLE_HOLY_MANTLE end
+        function player:GetEffects() return effects end
+    end
+    player.charged=player.active~=nil
+    function player:HasTrinket(t) return self.trinket~=nil and t==self.trinket end
+    function player:GetTrinketMultiplier(t) return self:HasTrinket(t) and 1 or 0 end
+end
+
+function api.inventoryMatrix(id,flags)
     init()
     clear=true
+    grants(id,flags)
     return dofile(testroot.."/inventory_matrix.lua")(id,player,room,level)
 end
 
@@ -317,8 +344,43 @@ function api.field()
         function() return status end,travel)
 end
 
-function api.switchRoom(id,route,seed)
+-- Change only the starting benefit granted by the achievement. Keep the
+-- room and the character fixed between the fixture and control cases.
+function api.unlockCase(effect,flags)
     init()
+    clear=true
+    local T,V,C=PlayerType,PickupVariant,CollectibleType
+    local id
+    if effect=="d6" then
+        id=T.PLAYER_ISAAC
+        function room:GetType() return RoomType.ROOM_TREASURE end
+        function Isaac.GetItemConfig()
+            return {GetCollectible=function()
+                return {Type=ItemType.ITEM_PASSIVE,Quality=0,HasTags=function() return false end}
+            end}
+        end
+        local item=pickup(V.PICKUP_COLLECTIBLE,320,160,6)
+        item.SubType,item.OptionsPickupIndex=C.COLLECTIBLE_PAGEANT_BOY,0
+        entities[1]=item
+    elseif effect=="paperClip" then
+        id=T.PLAYER_CAIN
+        entities[1]=pickup(V.PICKUP_LOCKEDCHEST,320,160,7)
+        entities[1].SubType=ChestSubType.CHEST_CLOSED
+    elseif effect=="woodenNickel" then
+        id=T.PLAYER_KEEPER
+    else error("unknown fixture case") end
+    function player:GetPlayerType() return id end
+    grants(id,flags)
+    step(Keyboard.KEY_F8)
+    if effect=="paperClip" then
+        return (input(A.ACTION_RIGHT)==1 and status:find("Free unlock",1,true)~=nil)
+    end
+    return input(A.ACTION_ITEM,nil,InputHook.IS_ACTION_TRIGGERED)==true
+end
+
+function api.switchRoom(id,route,seed,flags)
+    init()
+    grants(id,flags)
     return dofile(testroot.."/switch_room.lua")(id,route,seed,player,room,game,entities,
         entity,step,move,vec,distance,function() return status end)
 end

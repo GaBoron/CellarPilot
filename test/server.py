@@ -10,6 +10,7 @@ from lupa.lua53 import LuaRuntime
 from mcp.server.fastmcp import FastMCP
 import native
 import pilot_trace
+import save_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
@@ -62,6 +63,12 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
 
 
 @mcp.tool()
+def check_unlocked() -> dict[str, Any]:
+    """Check unlock-dependent Lua inputs against the read-only PILOT_TEST_SAVE fixture."""
+    return save_fixture.check(load_game)
+
+
+@mcp.tool()
 def engine_matrix(seed: int) -> dict[str, Any]:
     """Build the exact queue for a deterministic 34 × 11 engine run."""
     jobs = native.matrix(seed)
@@ -74,11 +81,13 @@ def switch_matrix(seed: int, first: int = 0, count: int = 34) -> dict[str, Any]:
     jobs = native.matrix(seed)
     if not 0 <= first < first + count <= len(jobs):
         raise ValueError("out of range matrix slice")
+    grants = save_fixture.benefits(save_fixture.read()) if os.environ.get("PILOT_TEST_SAVE") else None
     rows = []
     for player, route, value in jobs[first:first+count]:
-        frames, left = load_game().switchRoom(player, route, value)
+        frames, left = load_game().switchRoom(player, route, value, grants)
         rows.append(dict(player=player, route=native.ROUTES[route-2], seed=value, frames=frames, remaining=left))
-    return {"cases": len(rows), "failed": [r for r in rows if r["remaining"]], "rows": rows}
+    return {"cases": len(rows), "save_grants": bool(grants),
+            "failed": [r for r in rows if r["remaining"]], "rows": rows}
 
 
 @mcp.tool()
@@ -109,8 +118,10 @@ def check_supplies() -> dict[str, Any]:
 def inventory_matrix() -> dict[str, Any]:
     """Compare normalized free offers and active-use opportunities across all selectable roles."""
     game = load_game()
-    rows = [dict(player=p, **dict(game.inventoryMatrix(p).items())) for p in native.PLAYERS]
-    return {"roles": len(rows), "offers": sum(r["offers"] for r in rows), "rows": rows}
+    grants = save_fixture.benefits(save_fixture.read()) if os.environ.get("PILOT_TEST_SAVE") else None
+    rows = [dict(player=p, **dict(game.inventoryMatrix(p, grants).items())) for p in native.PLAYERS]
+    return {"roles": len(rows), "save_grants": bool(grants),
+            "offers": sum(r["offers"] for r in rows), "rows": rows}
 
 
 @mcp.tool()

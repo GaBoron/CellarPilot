@@ -111,6 +111,8 @@ def check_client():
 
 
 def preflight(log):
+    require(not os.environ.get("PILOT_TEST_SAVE"),
+            "PILOT_TEST_SAVE is for offline Lua tests only. Engine launch disabled.")
     idle()
     check_client()
     require(LAUNCHER.name.lower() == "repentogonlauncher.exe", "Unexpected launcher")

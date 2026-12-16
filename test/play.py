@@ -15,7 +15,7 @@ async def main():
                                    args=[str(Path(__file__).with_name("server.py"))],
                                    env={k: v for k, v in os.environ.items()
                                         if k in ("PYTHONPATH", "ISAAC_ENUMS", "PILOT_MODROOT", "PILOT_ENGINE_LOG",
-                                                 "PILOT_REFERENCE_LOG", "PYTHONDONTWRITEBYTECODE")})
+                                                 "PILOT_REFERENCE_LOG", "PILOT_TEST_SAVE", "PYTHONDONTWRITEBYTECODE")})
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
@@ -23,7 +23,9 @@ async def main():
             checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field",
                       "check_attacks", "check_pickups", "check_catalog", "check_forgotten"]
             assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", "compare_inputs",
-                                  "switch_matrix", "inventory_matrix", *checks}
+                                  "switch_matrix", "inventory_matrix", "check_unlocked", *checks}
+            if os.environ.get("PILOT_TEST_SAVE"):
+                checks.append("check_unlocked")
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap", "crowd"]
             if len(sys.argv) > 1:

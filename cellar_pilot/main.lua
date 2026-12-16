@@ -160,7 +160,14 @@ local function update()
         end
     end
     local goal
+    if items then p.imminent=Supplies.imminent(player,p,threats) end
     if room:IsClear() then
+        if p.imminent then
+            local use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
+            local mx,my=Combat.plan(map,seen,p,{},threats,nil,fight)
+            status=use and "Guard" or "Dodge"
+            return drive(mx,my,0,0,player,use)
+        end
         if items then
             Obstacles.plan(state,map,seen,goals,doors,p)
             Supplies.prepare(room,state,goals)

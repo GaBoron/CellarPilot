@@ -253,6 +253,8 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             tear.damage=e.CollisionDamage
             p.tears=p.tears or {}
             p.tears[#p.tears+1]=tear
+        elseif kind==Entity.ENTITY_PROJECTILE and e:ToProjectile():HasProjectileFlags(ProjectileFlags.CANT_HIT_PLAYER) then
+            -- A reflected projectile can no longer hit this player.
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
             local b = body(e)
             b.projectile=kind==Entity.ENTITY_PROJECTILE
@@ -284,6 +286,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             local b = body(e)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
             b.kind,b.boss,b.variant = kind,e:IsBoss(),variant
+            b.harmless=e.CollisionDamage==0
             if b.boss and e.GetSprite then
                 local sprite=e:GetSprite()
                 b.animation,b.animFrame=sprite:GetAnimation(),sprite:GetFrame()

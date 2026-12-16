@@ -179,6 +179,33 @@ function Supplies.prepare(room,state,goals)
     end
 end
 
+-- A single fast hit can pass completely through the player between the
+-- current frame and a four-frame lookahead. Keep dodgeable near misses
+-- for steering and reserve shields for the inner collision corridor.
+function Supplies.imminent(player,p,threats)
+    if p.shield or p.immune>0 then return end
+    for _,e in ipairs(threats) do
+        local hit=e.impact
+        if hit and hit.time<=7 then
+            local radius=88+p.size-hit.time*p.speed
+            if radius>0 and (p.x-hit.x)^2+(p.y-hit.y)^2<radius^2
+                and not player:HasCollectible(C.COLLECTIBLE_HOST_HAT)
+                and not player:HasCollectible(C.COLLECTIBLE_PYROMANIAC) then return "blast" end
+        elseif not hit and not e.harmless and (e.projectile or e.boss) then
+            local x,y=e.x-p.x,e.y-p.y
+            local vx,vy=e.vx-p.vx,e.vy-p.vy
+            local approach=-(x*vx+y*vy)
+            if approach>0 then
+                local t=math.min(4,approach/(vx*vx+vy*vy))
+                local radius=p.size+e.size-0.08*p.speed*t*t
+                if radius>0 and (x+t*vx)^2+(y+t*vy)^2<radius^2 then
+                    return e.projectile and "shot" or "contact"
+                end
+            end
+        end
+    end
+end
+
 local function context(player,p,room,state,enemies,threats,fight)
     local red=player:GetHearts()
     local level=Game():GetLevel()
@@ -196,7 +223,7 @@ local function context(player,p,room,state,enemies,threats,fight)
         coinHeal=p.role.keeper and red<p.role.maxRed,
         familiars=p.role.id==PlayerType.PLAYER_LILITH or p.familiar,
         targets=0,total=0,health={},boss=room:GetType()==RoomType.ROOM_BOSS,
-        clear=not not state,danger=false,protected=p.shield or p.immune>0,
+        clear=not not state,danger=p.imminent~=nil,protected=p.shield or p.immune>0,
         critical=p.hp<=2,red=red,missing=math.max(0,player:GetMaxHearts()-red),
         canSoul=not p.role.keeper and not p.role.lost and player:CanPickSoulHearts(),
         canBlack=not p.role.keeper and not p.role.lost and player:CanPickBlackHearts(),
@@ -265,14 +292,14 @@ local function context(player,p,room,state,enemies,threats,fight)
         local dx,dy=e.x-p.x+(e.vx-p.vx)*4,e.y-p.y+(e.vy-p.vy)*4
         if dx*dx+dy*dy < (p.size+e.size+7)^2 then incoming=incoming+1 end
     end
-    ctx.danger=fight.blocked or (incoming>0 and (ctx.critical or incoming>=2))
+    ctx.danger=ctx.danger or fight.blocked or (incoming>0 and (ctx.critical or incoming>=2))
     local shots=ctx.total/ctx.damage
     ctx.hard=(ctx.boss and shots>2) or (ctx.targets>=3 and shots>4) or shots>20
     return ctx
 end
 
 function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
-    if state and state.lowGate then return end
+    if state and state.lowGate and not p.imminent then return end
     if state and #state.pedestals>0 then fight.sawReward=player:GetCollectibleCount() end
     if #enemies>0 then fight.mostEnemies=math.max(fight.mostEnemies or 0,#enemies) end
     -- Once requested, a button is disarmed until the slot changes or
@@ -282,7 +309,8 @@ function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
             if not Supplies.matches(player,last) then fight.pending[button]=nil end
         end
     end
-    if frame<(fight.nextUse or 0) then return end
+    local cooling=frame<(fight.nextUse or 0)
+    if cooling and not p.imminent then return end
     local id=player:GetActiveItem(slot)
     local card,color=player:GetCard(0),player:GetPill(0)
     local reliable=Activation.reliable(player)
@@ -301,6 +329,7 @@ function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
     local chosen
     local function consider(effect,source,value,button)
         if not effect or (fight.pending and fight.pending[button]) then return end
+        if p.imminent and (state or cooling) and not (effect.shield or effect.mantle) then return end
         if effect.sample then
             if not ctx.collect and #threats==0 and not fight.sampled and not chosen then
                 chosen={kind="try pill",source=source,id=value,action=button,score=1}

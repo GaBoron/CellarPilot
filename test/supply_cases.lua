@@ -47,6 +47,42 @@ return function(setup,entity,pickup,step,input,move,room,game)
     end
     assert(uses==1 and (p.Position.X-80)^2+(p.Position.Y-160)^2>85^2,"shield escape failed")
 
+    local dash=foe(130,160)
+    dash.boss,dash.Velocity.X=true,-18
+    p=setup(false,{dash})
+    p.active,p.charged,p.card=C.COLLECTIBLE_BOOK_OF_SHADOWS,true,K.RUNE_ALGIZ
+    start(item)
+    dash.Velocity.X=18
+    p=setup(false,{dash})
+    p.card=K.RUNE_ALGIZ
+    start(nil)
+    local shot=entity(EntityType.ENTITY_PROJECTILE,114,160,5)
+    shot.Velocity.X=-17
+    p=setup(false,{shot})
+    p.card=K.RUNE_ALGIZ
+    start(consumable)
+    shot.ProjectileFlags=ProjectileFlags.CANT_HIT_PLAYER
+    p=setup(false,{shot})
+    p.card=K.RUNE_ALGIZ
+    start(nil)
+    -- A lobbed shot still threatens the player after the doors open.
+    shot.ProjectileFlags=ProjectileFlags.EXPLODE
+    shot.Position.X,shot.Velocity.X=120,0
+    shot.Height,shot.FallingSpeed,shot.FallingAccel=-8,2,0
+    p=setup(true,{shot})
+    p.active,p.charged,p.card=C.COLLECTIBLE_BOOK_OF_SHADOWS,true,K.CARD_CHARIOT
+    start(item)
+    p=setup(true,{shot})
+    p.card,p.safeUntil=K.RUNE_ALGIZ,30
+    start(nil)
+    p=setup(true,{shot})
+    p.active,p.charged=C.COLLECTIBLE_WOODEN_NICKEL,true
+    start(nil)
+    p=setup(true,{shot})
+    p.card=K.RUNE_ALGIZ
+    function p:HasCollectible(id) return id==C.COLLECTIBLE_HOST_HAT end
+    start(nil)
+
     local boss=foe(380,160)
     boss.boss=true
     p=setup(true)
@@ -354,6 +390,6 @@ return function(setup,entity,pickup,step,input,move,room,game)
     start(nil)
     step(Keyboard.KEY_F6)
     assert(action()==consumable)
-    return {shield="pass",combat="pass",healing="pass",pills="pass",copy="pass",
+    return {shield="pass",impacts="pass",combat="pass",healing="pass",pills="pass",copy="pass",
         reroll="pass",effects="pass",generated="pass",timing="pass",rearm="pass"}
 end

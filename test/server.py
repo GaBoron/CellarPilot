@@ -72,6 +72,12 @@ def check_supplies() -> dict[str, Any]:
 
 
 @mcp.tool()
+def check_attacks() -> dict[str, Any]:
+    """Check charge releases, concave cover and explosive landings with real input callbacks."""
+    return dict(load_game().attacks().items())
+
+
+@mcp.tool()
 def check_field() -> dict[str, Any]:
     """Drive through breakable obstacles, shortcuts and guarded doorways."""
     return dict(load_game().field().items())

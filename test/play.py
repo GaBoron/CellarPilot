@@ -19,7 +19,8 @@ async def main():
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
-            checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field"]
+            checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field",
+                      "check_attacks"]
             assert set(names) == {"simulate", "benchmark", *checks}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap", "crowd"]

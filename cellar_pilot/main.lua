@@ -6,11 +6,12 @@ local Supplies = include("supplies")
 local Routes = include("routes")
 local Opportunities=include("opportunities")
 local Obstacles=include("obstacles")
+local Charge=include("charge")
 local routeIndex,progress=1,{}
 local game = Game()
 local enabled, combatOnly, running = false, false, false
 local graph, skipped, goalKey, since, bestDistance, fight
-local held, pressed, owner, chargeFrames, twin
+local held, pressed, owner, charging, twin
 local status, noticeUntil = "", 0
 local autoUse, request = true, nil
 local bankModes={"Save","Spend","Off"}
@@ -18,7 +19,7 @@ local bankIndex=1
 
 local function release()
     request,twin = nil,nil
-    held, pressed, owner, chargeFrames = {}, {}, nil, 0
+    held, pressed, owner, charging = {}, {}, nil, nil
 end
 
 local function enterRoom()
@@ -67,8 +68,8 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
         rooms=graph.mirror
     end
     available.exit=best and not best.collect
-    local route,tier = Nav.chooseDoor(rooms,id,available,state)
-    if route and tier<0 and (not best or not best.collect) then return route end
+    local route,tier,detour = Nav.chooseDoor(rooms,id,available,state)
+    if route and (tier<0 or detour) and (not best or not best.collect) then return route end
     if not best and not route and state.room~=RoomType.ROOM_DEFAULT and state.room~=RoomType.ROOM_BOSS then
         for _,door in ipairs(available) do
             if rooms[door.id] and not door.locked then return door end
@@ -130,7 +131,10 @@ local function update()
             Supplies.prepare(room,state,goals)
         end
         goal = selectGoal(map,seen,goals,doors,state.index,frame,state)
-        if autoUse then
+        if #map.blasts>0 then
+            goal={x=p.x,y=p.y,key="impact",label="Dodge impact",collect=true}
+        end
+        if autoUse and #map.blasts==0 then
             local action,failed
             local planned=goal
             goal,action,failed=Opportunities.act(state,p,goal,map,goals,fight,frame)
@@ -209,21 +213,13 @@ local function update()
             end
         end
     end
-    local mx,my,sx,sy,escaping = Combat.plan(map,seen,p,enemies,threats,goal,fight)
+    local mx,my,sx,sy,escaping,target = Combat.plan(map,seen,p,enemies,threats,goal,fight)
     if goal and goal.sx and (goal.x-p.x)^2+(goal.y-p.y)^2<9^2 and p.vx^2+p.vy^2<2 then
         sx,sy=goal.sx,goal.sy
     end
     if escaping then status = "Break out" end
-    if (sx ~= 0 or sy ~= 0) and (player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
-        or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
-        or player:HasWeaponType(WeaponType.WEAPON_MONSTROS_LUNGS)) then
-        -- Start a full charge when a target appears, independent of room age.
-        local cycle = math.max(16,math.ceil((player.MaxFireDelay+1)*3.2)+2)
-        if chargeFrames >= cycle-2 then sx,sy = 0,0 end
-        chargeFrames = (chargeFrames+1) % cycle
-    else
-        chargeFrames = 0
-    end
+    sx,sy,charging=Charge.input(p,charging,sx,sy,target,room:IsClear())
+    if charging and not escaping then status=charging.kind..(charging.release>0 and " fire" or " charge") end
     local use
     if not state and autoUse then
         use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)

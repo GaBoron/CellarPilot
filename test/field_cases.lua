@@ -204,6 +204,30 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     expect("Manual travel",K.KEY_F8)
     p.keys=2
     expect("Alt")
+    start()
+    kind=R.ROOM_BOSS
+    grid[67]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
+    gate(2,85,R.ROOM_DEFAULT,true)
+    local phase=0
+    run(390,function(_,x,y)
+        if phase==0 then
+            assert((x-280)^2+(y-160)^2>=20^2,"left before exploring")
+            if x>524 then
+                phase,kind,doors,grid=1,R.ROOM_DEFAULT,{},{}
+                gate(0,84,R.ROOM_BOSS,true)
+                items[1]=pickup(V.PICKUP_GRAB_BAG,300,160,54)
+                travel(85,40,160)
+            end
+        elseif phase==1 and (x-300)^2+(y-160)^2<20^2 then
+            phase,items[1]=2,nil
+        elseif phase==2 and x<36 then
+            phase,kind,doors=3,R.ROOM_BOSS,{}
+            gate(2,85,R.ROOM_DEFAULT,true)
+            grid[67]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
+            travel(84,520,160)
+        end
+        return phase==3 and (x-280)^2+(y-160)^2<20^2
+    end)
     for _,speed in ipairs({0.85,1,1.3}) do
         start()
         p.Position.X,p.Position.Y,p.MoveSpeed=156,123,speed
@@ -221,5 +245,5 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
         end)
     end
     return {sides="pass",super="pass",rocks="pass",spikes="pass",trinkets="pass",sacks="pass",
-        obstacles="pass",payments="pass",healthGates="pass",downpour="pass"}
+        obstacles="pass",payments="pass",healthGates="pass",downpour="pass",backtrack="pass"}
 end

@@ -24,7 +24,7 @@ local function firingLane(map, seen, p, e, previous)
         local failed=previous and previous.failed==step
         for n=1,math.ceil(p.reach/40) do
             local i=center+step*n
-            if map.solid[i]~=false then break end
+            if map.solid[i]==nil or (map.solid[i] and not p.beam) then break end
             local node=seen[i]
             if node then
                 local c=node.cell
@@ -72,26 +72,34 @@ local function targetFor(map, seen, p, enemies, fight)
         if e.vulnerable or e.fixed then
             local dx, dy = abs(e.x-p.x), abs(e.y-p.y)
             local cost = max(dx,dy) + min(dx,dy)*1.8 + min(30,e.hp)
-            if not visible(map, p.x, p.y, e.x, e.y) then cost = cost + 135 end
+            local blocked=not p.beam and not visible(map,p.x,p.y,e.x,e.y)
+            if blocked then cost=cost+135 end
             local shot
-            if e.fixed then
+            local i=Nav.index(map,e.x,e.y)
+            local cover=map.solid[i-1] or map.solid[i+1] or map.solid[i-map.width] or map.solid[i+map.width]
+            if e.fixed or (cover and abs(e.vx)+abs(e.vy)<0.5 and not p.beam) then
                 fight.lanes=fight.lanes or {}
                 local position=firingLane(map,seen,p,e,fight.lanes[e.id])
                 if position then
                     -- Commit to the source unless another enemy is close.
-                    cost,shot=(e.vulnerable and 90 or 300)+min(35,position.effort*0.25),position
+                    if e.fixed then cost=(e.vulnerable and 90 or 300)+min(35,position.effort*0.25) end
+                    shot=position
                 else
                     cost=cost+300
                 end
             end
+            -- A fixed spawner already has a lane commitment. Never let
+            -- lock-on bias override the spiders blocking that lane.
+            if e.id==fight.focus and not e.fixed and cost>65 then cost=cost-28 end
             if cost < score then best, score, lane = e, cost, shot end
         end
     end
+    fight.focus=best and best.id
     return best,lane
 end
 
 local function lead(p, e)
-    local t = min(11, max(abs(e.x-p.x), abs(e.y-p.y)) / p.shot)
+    local t = p.beam and 2 or min(11, max(abs(e.x-p.x), abs(e.y-p.y)) / p.shot)
     return e.x+e.vx*t, e.y+e.vy*t
 end
 
@@ -106,7 +114,7 @@ local function firingPosition(map, seen, p, e)
             + max(0,d-p.range)*1.5
             + max(0,min(85+e.size,p.range)-d)*3
         if p.fan then cost=cost+max(0,min(p.range,170)-d)*4 end
-        if cost < score and visible(map,c.x,c.y,x,y) then
+        if cost < score and (p.beam or visible(map,c.x,c.y,x,y)) then
             score, best = cost, c
         end
     end
@@ -148,6 +156,19 @@ end
 
 -- Compare eight moves and braking against the same short prediction window.
 -- The input changes velocity gradually, so a late dodge may still be a hit.
+local function landingRisk(map,p,x,y,t)
+    local cost=0
+    for _,hit in ipairs(map.blasts) do
+        local remaining=hit.time-t
+        if hit.time>p.immune and remaining>=-2 then
+            local gap=sqrt((x-hit.x)^2+(y-hit.y)^2)-p.size-88
+            local shortfall=max(0,8-gap-max(0,remaining-4)*p.speed*0.58)
+            cost=cost+shortfall^2*0.55
+        end
+    end
+    return cost
+end
+
 local function steer(map, p, dest, target, threats)
     local best, bestCost = moves[1], math.huge
     local r = min(p.size,12)
@@ -155,8 +176,8 @@ local function steer(map, p, dest, target, threats)
     -- Allow motion out of it instead of treating every move as a collision.
     local escaping = not fits(map,p.x,p.y,r)
     local ax, ay
-    if target and visible(map,p.x,p.y,target.x,target.y)
-        and visible(map,dest.x,dest.y,target.x,target.y) then
+    if target and (p.beam or (visible(map,p.x,p.y,target.x,target.y)
+        and visible(map,dest.x,dest.y,target.x,target.y))) then
         ax, ay = lead(p,target)
     end
     -- When a projectile is close, also compare a short tap followed by
@@ -193,6 +214,7 @@ local function steer(map, p, dest, target, threats)
             if t>p.immune then
                 cost = cost + risk(p,x,y,threats,t,fromX,fromY)
             end
+            if #map.blasts>0 then cost=cost+landingRisk(map,p,x,y,t) end
             if t == 2 or t == 4 then
                 cost = cost + sqrt((x-dest.x)^2+(y-dest.y)^2)
                 if ax then
@@ -256,7 +278,7 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
             sy = y > p.y and 1 or -1
         end
         if not target.vulnerable then sx,sy=0,0 end
-        if escapeX then return escapeX,escapeY,sx,sy,true end
+        if escapeX then return escapeX,escapeY,sx,sy,true,primary end
         if lane then
             -- Do not let the preferred standoff distance pull us back out
             -- of a short opening. Steering still dodges incoming threats.
@@ -271,7 +293,7 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
     local mx, my = steer(map,p,dest,target,threats)
     sx,sy=Aim.choose(map,p,enemies,primary,mx,my,fight,sx,sy)
-    return mx, my, sx, sy
+    return mx,my,sx,sy,false,primary
 end
 
 return Combat

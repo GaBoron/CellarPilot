@@ -5,6 +5,7 @@ local Routes = include("routes")
 local Opportunities=include("opportunities")
 local Obstacles=include("obstacles")
 local Gates=include("gates")
+local Charge=include("charge")
 local World = {}
 local Grid, Collision = GridEntityType, GridCollisionClass
 local Entity, RoomKind = EntityType, RoomType
@@ -15,6 +16,24 @@ end
 local function body(e)
     local pos, vel = e.Position, e.Velocity
     return {x=pos.X, y=pos.Y, vx=vel.X, vy=vel.Y, size=e.Size}
+end
+
+local function impact(map,e,b)
+    local shot=e:ToProjectile()
+    if not shot or not (shot:HasProjectileFlags(ProjectileFlags.EXPLODE)
+        or e.Variant==ProjectileVariant.PROJECTILE_PUKE) then return end
+    local h,v=shot.Height,shot.FallingSpeed
+    local ghost=shot:HasProjectileFlags(ProjectileFlags.GHOST)
+    for t=1,45 do
+        local x,y=b.x+t*b.vx,b.y+t*b.vy
+        v=v+shot.FallingAccel
+        h=h+v
+        if h>=0 or (not ghost and map.solid[Nav.index(map,x,y)]) then
+            b.impact={x=x,y=y,time=t}
+            map.blasts[#map.blasts+1]=b.impact
+            return
+        end
+    end
 end
 
 function World.player(player)
@@ -30,11 +49,8 @@ function World.player(player)
     p.shield = player:HasInvincibility() and p.immune==0
     p.role=Character.read(player)
     p.hp,p.canTrade=p.role.hp,p.role.canTrade
-    if p.role.id==PlayerType.PLAYER_AZAZEL then
-        p.range,p.reach=math.min(p.range,100),math.min(p.reach,125)
-    elseif p.role.id==PlayerType.PLAYER_THEFORGOTTEN then
-        p.range,p.reach=70,85
-    end
+    if p.role.id==PlayerType.PLAYER_THEFORGOTTEN then p.range,p.reach=70,85 end
+    Charge.profile(p,player)
     return p
 end
 
@@ -54,7 +70,7 @@ local function grid(room, flying,state,goals)
     local origin = room:GetGridPosition(0)
     local width = room:GetGridWidth()
     local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={},
-        blocks={},bystanders={},spikes={}}
+        blocks={},bystanders={},spikes={},blasts={}}
     for i=0,room:GetGridSize()-1 do
         local pos = room:GetGridPosition(i)
         local collision = room:GetGridCollision(i)
@@ -194,6 +210,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
             local b = body(e)
             b.projectile=kind==Entity.ENTITY_PROJECTILE
+            if b.projectile then impact(map,e,b) end
             if b.projectile and (b.x-p.x)^2+(b.y-p.y)^2<(25+12*(p.speed+math.sqrt(b.vx*b.vx+b.vy*b.vy)))^2 then
                 p.incoming=true
             end
@@ -224,7 +241,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             -- A nest spawns threats but does no contact damage itself.
             b.nest=kind==Entity.ENTITY_NEST
             b.fixed=b.nest or kind==Entity.ENTITY_MUSHROOM
-            if b.fixed then b.id=e.InitSeed end
+            b.id=e.InitSeed or GetPtrHash(e)
             if kind==Entity.ENTITY_MUSHROOM then b.buffer=6 end
             if not b.nest then threats[#threats+1]=b end
         end

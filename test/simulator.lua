@@ -15,6 +15,8 @@ local function entity(kind,x,y,size)
     function e:IsVulnerableEnemy() return true end
     function e:IsBoss() return self.boss==true end
     function e:HasEntityFlags() return false end
+    function e:ToProjectile() return self end
+    function e:HasProjectileFlags(flag) return ((self.ProjectileFlags or 0) & flag)~=0 end
     return e
 end
 function Game() return game end
@@ -243,6 +245,15 @@ function api.supplies()
         return player
     end
     return dofile(testroot.."/supply_cases.lua")(setup,entity,pickup,step,input,move,room,game)
+end
+
+function api.attacks()
+    local function setup()
+        init()
+        player.MaxFireDelay=9
+        return player,entities,rocks
+    end
+    return dofile(testroot.."/attack_cases.lua")(setup,entity,step,axis,move,blocked,vec,distance)
 end
 
 function api.field()

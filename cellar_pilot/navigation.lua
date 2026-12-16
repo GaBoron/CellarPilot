@@ -91,6 +91,9 @@ end
 -- Entering a large room through different cells still uses its SafeGridIndex.
 function Nav.chooseDoor(graph, current, doors, state)
     graph[current] = doors
+    local explore=not state.racing and not state.greed and not state.ascent and not state.lowGate
+        and not state.role.fragile and state.role.hp>=5 and state.stage<=LevelStage.STAGE3_2
+    local exitTier=explore and 6 or 4
     -- Never use the spiked exit when a bombed passage is open. This
     -- applies even after the side room is cleared and already in the graph.
     if state.room==RoomType.ROOM_CURSE or state.room==RoomType.ROOM_CHALLENGE then
@@ -128,10 +131,12 @@ function Nav.chooseDoor(graph, current, doors, state)
     end
     local best, score = nil, math.huge
     for _, route in ipairs(candidates) do
-        local tier = route.exit and 4 or Strategy.roomTier(route.door,state,needsKey)
+        local tier = route.exit and exitTier or Strategy.roomTier(route.door,state,needsKey)
+        if explore and state.stage==LevelStage.STAGE3_2 and route.door.kind==RoomType.ROOM_DEFAULT
+            and not route.exit and not route.door.branch then tier=3 end
         if tier and tier < score then score, best = tier, route.first end
     end
-    return best,score
+    return best,score,doors.exit and state.room==RoomType.ROOM_BOSS and score<exitTier
 end
 
 return Nav

@@ -4,6 +4,7 @@ game.TimeCounter=0
 local player, entities, rocks, tick, hotkey, paused, count, clear, status, door, exit
 local roomId, connections, keys
 local function vec(x,y) return {X=x,Y=y} end
+Vector=vec
 local function distance(a,b)
     return math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)
 end
@@ -510,6 +511,12 @@ function api.run(mode,seed,limit,interval)
     local volley = mode=="volley"
     local floor = mode=="floor"
     local complex = moving or volley or floor or mode=="nest"
+    local shots,landed,flicks=0,0,0
+    function player:HasWeaponType(kind) return kind==WeaponType.WEAPON_TEARS end
+    function player:GetTearMovementInheritance()
+        local drift=complex and 0.5 or 0
+        return vec(self.Velocity.X*drift,self.Velocity.Y*drift)
+    end
     if complex then
         player.MoveSpeed=math.random(85,145)/100
         player.TearRange=math.random(180,310)
@@ -536,7 +543,8 @@ function api.run(mode,seed,limit,interval)
     local p=player.Position
     local function finish(result)
         return {result=result,seed=seed,frames=tick,hits=hits,foes=foes,
-            x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId,nestKilled=killFrame},trace
+            x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId,nestKilled=killFrame,
+            shots=shots,landed=landed,flicks=flicks},trace
     end
     local function hit()
         if tick-lastHit>30 then
@@ -588,7 +596,14 @@ function api.run(mode,seed,limit,interval)
             entities[#entities+1]=spider
             foes=foes+1
         end
+        for _,t in ipairs(tears) do
+            local e=entity(EntityType.ENTITY_TEAR,t.pos.X,t.pos.Y,5)
+            e.Velocity=vec(t.vx,t.vy)
+            e.SpawnerType,e.CollisionDamage=EntityType.ENTITY_PLAYER,nest and player.Damage or 1
+            entities[#entities+1]=e
+        end
         step(frame==1 and Keyboard.KEY_F8 or nil)
+        for _=1,#tears do table.remove(entities) end
         move(complex and player.Size)
         if floor and clear and not exit then
             local failure=travel()
@@ -607,9 +622,10 @@ function api.run(mode,seed,limit,interval)
         end
         local sx,sy=axis(5,4),axis(7,6)
         if (sx~=0 or sy~=0) and tick-lastShot>=10 then
+            shots=shots+1
             local drift=complex and 0.5 or 0
             tears[#tears+1]={pos=vec(p.X,p.Y),vx=sx*10+player.Velocity.X*drift,
-                vy=sy*10+player.Velocity.Y*drift,age=0}
+                vy=sy*10+player.Velocity.Y*drift,age=0,origin=vec(p.X,p.Y),horizontal=sx~=0}
             lastShot=tick
         end
         for k=#tears,1,-1 do
@@ -622,6 +638,9 @@ function api.run(mode,seed,limit,interval)
             else
                 for _,e in ipairs(entities) do
                     if e:IsActiveEnemy() and distance(e.Position,q)<e.Size+5 then
+                        landed=landed+1
+                        local lateral=t.horizontal and e.Position.Y-t.origin.Y or e.Position.X-t.origin.X
+                        if math.abs(lateral)>e.Size+5 then flicks=flicks+1 end
                         e.HitPoints=e.HitPoints-(nest and player.Damage or 1)
                         table.remove(tears,k)
                         break

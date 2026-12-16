@@ -48,9 +48,13 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
     if not 1 <= runs <= 40:
         raise ValueError("runs 1..40")
     results = [play(scenario, seed, 1500, 0) for seed in range(first_seed, first_seed+runs)]
+    shots = sum(r.get("shots", 0) for r in results)
+    landed = sum(r.get("landed", 0) for r in results)
     return {"scenario": scenario, "runs": runs,
             "won": sum(r["result"] == "win" for r in results),
             "damage": sum(r["hits"] for r in results),
+            "shots": shots, "landed": landed, "accuracy": round(landed / shots, 4) if shots else None,
+            "flicks": sum(r.get("flicks", 0) for r in results),
             "mean_frames": round(sum(r["frames"] for r in results)/runs),
             "failed": [r for r in results if r["result"] != "win"]}
 

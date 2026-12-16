@@ -21,6 +21,8 @@ function World.player(player)
     p.shot = math.max(5,player.ShotSpeed*10)
     p.range = math.max(85,math.min(175,player.TearRange*0.68))
     p.reach = player.TearRange
+    p.player=player
+    p.normal=player:HasWeaponType(WeaponType.WEAPON_TEARS)
     -- GetDamageCooldown reports render frames, twice the logic frame rate.
     p.immune = math.floor(player:GetDamageCooldown()/2)
     p.shield = player:HasInvincibility() and p.immune==0
@@ -159,8 +161,18 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             end
         elseif kind==Entity.ENTITY_SLOT then
             Opportunities.machine(state,map,goals,e)
+        elseif kind==Entity.ENTITY_TEAR and p.normal and e.SpawnerType==Entity.ENTITY_PLAYER then
+            local tear=body(e)
+            tear.damage=e.CollisionDamage
+            p.tears=p.tears or {}
+            p.tears[#p.tears+1]=tear
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
             local b = body(e)
+            b.projectile=kind==Entity.ENTITY_PROJECTILE
+            if b.projectile and (b.x-p.x)^2+(b.y-p.y)^2<(25+12*(p.speed+math.sqrt(b.vx*b.vx+b.vy*b.vy)))^2 then
+                p.incoming=true
+            end
+            if b.projectile then p.bullets=(p.bullets or 0)+1 end
             b.buffer, b.weight = 10, 1.2
             if kind == Entity.ENTITY_BOMB then
                 b.size, b.buffer, b.weight = 78, 20, 0.3

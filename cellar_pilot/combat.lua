@@ -1,5 +1,6 @@
 local Nav = include("navigation")
 local Breakout = include("breakout")
+local Aim = include("aim")
 local Combat = {}
 local abs, min, max, sqrt = math.abs, math.min, math.max, math.sqrt
 local moves = {{0,0}, {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-1}}
@@ -104,6 +105,7 @@ local function firingPosition(map, seen, p, e)
         local cost = node.steps*12 + miss*2.7 + abs(d-p.range)*0.58
             + max(0,d-p.range)*1.5
             + max(0,min(85+e.size,p.range)-d)*3
+        if p.fan then cost=cost+max(0,min(p.range,170)-d)*4 end
         if cost < score and visible(map,c.x,c.y,x,y) then
             score, best = cost, c
         end
@@ -111,15 +113,29 @@ local function firingPosition(map, seen, p, e)
     return best or e
 end
 
-local function risk(p, x, y, threats, t)
+local function risk(p, x, y, threats, t, fromX, fromY)
     local total = 0
     for _, e in ipairs(threats) do
         local dx, dy = e.x+e.vx*t-x, e.y+e.vy*t-y
-        local safe = p.size + e.size + e.buffer
-        local squared = dx*dx + dy*dy
-        if squared < safe*safe then
-            local gap = sqrt(squared)-p.size-e.size
-            total = total + (e.buffer-gap)^2 * e.weight + (gap < 2 and 800 or 0)
+        if e.projectile then
+            -- Measure closest approach *between* samples. A fast projectile
+            -- can otherwise cross the whole player between two clear points.
+            local rx,ry=e.vx*2-x+fromX,e.vy*2-y+fromY
+            local u=max(0,min(1,(dx*rx+dy*ry)/max(0.01,rx*rx+ry*ry)))
+            dx,dy=dx-u*rx,dy-u*ry
+            local gap=sqrt(dx*dx+dy*dy)-p.size-e.size
+            if gap<8 then
+                local cost=(8-gap)^2*1.4+(gap<1.5 and 950 or 0)
+                total=total+cost*((14-t)/12)^3
+            end
+        elseif t<=10 then
+            local safe = p.size + e.size + e.buffer
+            local squared = dx*dx + dy*dy
+            if squared < safe*safe then
+                local gap = sqrt(squared)-p.size-e.size
+                local cost=(e.buffer-gap)^2*e.weight+(gap<2 and 800 or 0)
+                total=total+cost*((12-t)/10)^3
+            end
         end
     end
     return total
@@ -143,14 +159,20 @@ local function steer(map, p, dest, target, threats)
         and visible(map,dest.x,dest.y,target.x,target.y) then
         ax, ay = lead(p,target)
     end
-    for _, move in ipairs(moves) do
+    -- When a projectile is close, also compare a short tap followed by
+    -- braking. This lets us slip between two shots instead of crossing both.
+    local count=p.incoming and #moves*2-1 or #moves
+    for i=1,count do
+        local move=moves[i>#moves and i-#moves+1 or i]
         local scale = (move[1]*move[2] == 0 and 1 or 0.7071)*p.speed
         local vx, vy = p.vx, p.vy
         local x, y = p.x, p.y
         local tx, ty = move[1]*scale, move[2]*scale
         local outside = escaping
         local cost = 0
-        for t=2,10,2 do
+        for t=2,(p.incoming and 12 or 10),2 do
+            if i>#moves and t>4 then tx,ty=0,0 end
+            local fromX,fromY=x,y
             -- Integrate two frames of 0.75 drag. Slide along obstacles so a
             -- blocked move still pays for any bullets that arrive afterwards.
             local nx, ny = x+vx*1.3125+tx*0.6875, y+vy*1.3125+ty*0.6875
@@ -164,12 +186,12 @@ local function steer(map, p, dest, target, threats)
             else
                 if fits(map,nx,y,r) then x=nx else vx=0 end
                 if fits(map,x,ny,r) then y=ny else vy=0 end
-                cost = cost+2
+                if t<=10 then cost = cost+2 end
             end
             -- Distant near misses are uncertain. Keep imminent impacts
             -- dominant without retreating from every gap in a volley.
             if t>p.immune then
-                cost = cost + risk(p,x,y,threats,t) * ((12-t)/10)^3
+                cost = cost + risk(p,x,y,threats,t,fromX,fromY)
             end
             if t == 2 or t == 4 then
                 cost = cost + sqrt((x-dest.x)^2+(y-dest.y)^2)
@@ -216,7 +238,14 @@ local function reposition(map, seen, p, target, enemies, fight)
 end
 
 function Combat.plan(map, seen, p, enemies, threats, goal, fight)
+    if (p.bullets or 0)>=4 then fight.fan=24 end
+    if (fight.fan or 0)>0 then
+        fight.fan=fight.fan-1
+        p.fan=true
+        p.range=max(p.range,min(190,p.reach-15))
+    end
     local target,lane = targetFor(map,seen,p,enemies,fight)
+    local primary=target
     local escapeX,escapeY = Breakout.move(map,p,enemies,threats,fight)
     local sx, sy = 0, 0
     if target then
@@ -235,11 +264,12 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         else
             local pivot = reposition(map,seen,p,target,enemies,fight)
             goal = pivot or firingPosition(map,seen,p,target)
-            if pivot then target = nil end
+            if pivot or (p.fan and max(abs(goal.x-p.x),abs(goal.y-p.y))>120) then target = nil end
         end
     elseif escapeX then return escapeX,escapeY,0,0,true end
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
     local mx, my = steer(map,p,dest,target,threats)
+    sx,sy=Aim.choose(map,p,enemies,primary,mx,my,fight,sx,sy)
     return mx, my, sx, sy
 end
 

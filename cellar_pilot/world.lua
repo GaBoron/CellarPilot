@@ -1,5 +1,8 @@
 local Nav = include("navigation")
 local Strategy = include("strategy")
+local Character = include("character")
+local Routes = include("routes")
+local Opportunities=include("opportunities")
 local World = {}
 local Grid, Collision = GridEntityType, GridCollisionClass
 local Entity, RoomKind = EntityType, RoomType
@@ -20,17 +23,29 @@ function World.player(player)
     -- GetDamageCooldown reports render frames, twice the logic frame rate.
     p.immune = math.floor(player:GetDamageCooldown()/2)
     p.shield = player:HasInvincibility() and p.immune==0
-    p.hp = player:GetHearts()+player:GetSoulHearts()
-    local kind = player:GetPlayerType()
-    p.canTrade = p.hp>2 and kind~=PlayerType.PLAYER_THELOST and kind~=PlayerType.PLAYER_THELOST_B
-        and kind~=PlayerType.PLAYER_KEEPER and kind~=PlayerType.PLAYER_KEEPER_B
+    p.role=Character.read(player)
+    p.hp,p.canTrade=p.role.hp,p.role.canTrade
+    if p.role.id==PlayerType.PLAYER_AZAZEL then p.range=math.min(p.range,100) end
+    if p.role.id==PlayerType.PLAYER_THEFORGOTTEN then p.range=70 end
     return p
 end
 
-local function grid(room, flying)
+local function addExit(map,state,pos,kind,key)
+    if not state then return end
+    if Routes.exit(kind,state) then
+        local exit=point(pos)
+        exit.label,exit.key,exit.protect=kind,key,true
+        exit.rank=kind=="Void" and 90 or kind=="Light" and 95 or Strategy.finish
+        map.exits[#map.exits+1]=exit
+    else
+        map.cells[Nav.index(map,pos.X,pos.Y)]=nil
+    end
+end
+
+local function grid(room, flying,state,goals)
     local origin = room:GetGridPosition(0)
     local width = room:GetGridWidth()
-    local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={}}
+    local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={}}
     for i=0,room:GetGridSize()-1 do
         local pos = room:GetGridPosition(i)
         local collision = room:GetGridCollision(i)
@@ -42,34 +57,47 @@ local function grid(room, flying)
         if not wall and kind ~= Grid.GRID_DOOR and room:IsPositionInRoom(pos, 8)
             and (flying or (collision == Collision.COLLISION_NONE and not spikes)) then
             map.cells[i] = point(pos)
-            if kind == Grid.GRID_TRAPDOOR and room:GetType() == RoomKind.ROOM_BOSS then
-                local exit = point(pos)
-                exit.label, exit.key, exit.rank = "Descend", "exit"..i, Strategy.finish
-                map.exits[#map.exits+1] = exit
+            if kind == Grid.GRID_TRAPDOOR then
+                addExit(map,state,pos,entity:GetVariant()==1 and "Void" or "Descend","exit"..i)
             end
+        end
+        if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 then
+            map.plates[i]=map.cells[i]
+        elseif kind and state then
+            Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant())
         end
     end
     return map
 end
 
-local function doors(room, level)
+local function doors(room, level, state)
     local result = {}
     for slot=0,7 do
         local door = room:GetDoor(slot)
         if door then
             local kind, id = door.TargetRoomType, door.TargetRoomIndex
-            local label = Strategy.rooms[kind]
+            local branch=Routes.special(id,kind)
+            local label = branch or Strategy.rooms[kind]
             local locked = (kind == RoomKind.ROOM_TREASURE or kind == RoomKind.ROOM_PLANETARIUM)
                 and not door:IsOpen() and door:IsLocked()
-            if label and id >= 0 and (door:IsOpen() or locked) then
-                local desc = level:GetRoomByIdx(id)
+            if kind==RoomKind.ROOM_SHOP or kind==RoomKind.ROOM_LIBRARY or kind==RoomKind.ROOM_CHEST
+                or (branch=="Alt" and state.route=="Mother" and state.stage<=2) then
+                locked=not door:IsOpen() and door:IsLocked()
+            end
+            local photo=branch=="Alt" and state.route=="Beast" and state.photo and state.stage==6
+            local mirror=branch=="Mirror" and (state.lost or state.mirror)
+            local toll=branch=="Alt" and state.route=="Mother" and state.autoUse and state.stage>=5
+                and state.stage<=6 and state.fragment2 and not state.role.fragile and state.role.hp>=10
+            if label and id~=GridRooms.NO_ROOM_IDX and (door:IsOpen() or locked or photo or mirror or toll) then
+                local desc = id>=0 and level:GetRoomByIdx(id)
                 if desc and desc.SafeGridIndex >= 0 then id = desc.SafeGridIndex end
+                local red=desc and ((desc.Flags or 0) & RoomDescriptor.FLAG_RED_ROOM)~=0
                 local pos = door.Position
                 local d = slot % 4
                 local dx = d == 0 and -1 or d == 2 and 1 or 0
                 local dy = d == 1 and -1 or d == 3 and 1 or 0
                 result[#result+1] = {
-                    id=id, key="door"..slot, kind=kind, label=label,
+                    id=id, key="door"..slot, kind=kind, label=label,branch=branch,red=red,
                     x=pos.X-40*dx, y=pos.Y-40*dy, dx=dx, dy=dy, locked=locked
                 }
             end
@@ -90,16 +118,24 @@ local function link(map)
     end
 end
 
-function World.scan(room, level, player, autoUse)
+function World.scan(room, level, player, autoUse, p, route, progress)
     local flying = player.CanFly
-    local map = grid(room,flying)
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
-    local state = clear and Strategy.inventory(player,level)
-    if state then state.autoUse,state.pedestals=autoUse,{} end
+    local state = clear and Strategy.inventory(player,level,p.role)
+    if state then
+        state.autoUse,state.pedestals=autoUse,{}
+        Routes.plan(state,level,room,route,progress)
+        if state.room==RoomKind.ROOM_DEVIL then progress.devilVisited=true end
+    end
+    local map = grid(room,flying,state,goals)
     for _, e in ipairs(Isaac.GetRoomEntities()) do
         local kind, variant = e.Type, e.Variant
-        if kind == Entity.ENTITY_PICKUP then
+        if kind==Entity.ENTITY_EFFECT and variant==EffectVariant.HEAVEN_LIGHT_DOOR then
+            addExit(map,state,e.Position,"Light","light"..e.InitSeed)
+        elseif kind==Entity.ENTITY_FAMILIAR then
+            p.familiar=true
+        elseif kind == Entity.ENTITY_PICKUP then
             local item = e:ToPickup()
             if state and variant==PickupVariant.PICKUP_COLLECTIBLE and item.SubType>0 then
                 state.pedestals[#state.pedestals+1]=item
@@ -113,9 +149,12 @@ function World.scan(room, level, player, autoUse)
                 goal.protect = Strategy.protect(item)
                 goal.label = label or "Collect"
                 goals[#goals+1] = goal
-            elseif Strategy.protect(item) then
+            elseif Strategy.protect(item) or variant==PickupVariant.PICKUP_BIGCHEST
+                or (p.role.preserve and variant==PickupVariant.PICKUP_HEART) then
                 map.cells[Nav.index(map,e.Position.X,e.Position.Y)] = nil
             end
+        elseif kind==Entity.ENTITY_SLOT then
+            Opportunities.machine(state,map,goals,e)
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
             local b = body(e)
             b.buffer, b.weight = 10, 1.2
@@ -123,6 +162,11 @@ function World.scan(room, level, player, autoUse)
                 b.size, b.buffer, b.weight = 78, 20, 0.3
             end
             threats[#threats+1] = b
+        elseif kind==Entity.ENTITY_FIREPLACE and variant==4 and state and state.autoUse
+            and route=="Mother" and not state.lost and not state.fragment1 and not state.role.twins then
+            local goal=point(e.Position)
+            goal.rank,goal.key,goal.label,goal.collect=48,"whiteFire","White fire",true
+            goals[#goals+1]=goal
         elseif kind == Entity.ENTITY_FIREPLACE or (kind == Entity.ENTITY_EFFECT and not flying
             and variant >= EffectVariant.CREEP_RED and variant <= EffectVariant.CREEP_BLACK) then
             local b = body(e)
@@ -132,14 +176,16 @@ function World.scan(room, level, player, autoUse)
         elseif e:IsActiveEnemy(false) and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
             local b = body(e)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
-            b.kind,b.boss = kind,e:IsBoss()
+            b.kind,b.boss,b.variant = kind,e:IsBoss(),variant
             b.buffer, b.weight = 47, 0.19
             enemies[#enemies+1], threats[#threats+1] = b, b
         end
     end
+    Routes.observe(progress,room,level,enemies)
+    Opportunities.room(state,room,level,goals)
     link(map)
     for _, exit in ipairs(map.exits) do goals[#goals+1] = exit end
-    return map, enemies, threats, goals, clear and doors(room,level) or {}, state
+    return map, enemies, threats, goals, clear and doors(room,level,state) or {}, state
 end
 
 return World

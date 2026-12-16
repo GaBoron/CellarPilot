@@ -11,12 +11,21 @@ local restore = {red=math.huge}
 local slow = {slow=true}
 local summon = {summon=true}
 local copy = {copy=true}
+local generate = {supplies=true}
+local familiar = {familiar=true}
 local speed = {upgrade="speed"}
 local life = {upgrade="health"}
 local tears = {upgrade="tears"}
 local resist = {resist=true}
 
 Effects.active = {
+    [C.COLLECTIBLE_WOODEN_NICKEL]={coin=true},
+    [C.COLLECTIBLE_BOX_OF_FRIENDS]={duplicate=true},
+    [C.COLLECTIBLE_BOOK_OF_SIN]=generate,
+    [C.COLLECTIBLE_DECK_OF_CARDS]=generate,
+    [C.COLLECTIBLE_CRYSTAL_BALL]={supplies=true,reveal=true},
+    [C.COLLECTIBLE_DARK_ARTS]=charge,
+    [C.COLLECTIBLE_THE_NAIL]={attack=0.7,black=1},
     [C.COLLECTIBLE_BOOK_OF_SHADOWS]=guard,
     [C.COLLECTIBLE_MY_LITTLE_UNICORN]=charge,
     [C.COLLECTIBLE_GAMEKID]=charge,
@@ -62,6 +71,9 @@ Effects.pills = {
 }
 
 local passive = {
+    [C.COLLECTIBLE_INCUBUS]=familiar,[C.COLLECTIBLE_TWISTED_PAIR]=familiar,
+    [C.COLLECTIBLE_LITTLE_STEVEN]=familiar,[C.COLLECTIBLE_ROTTEN_BABY]=familiar,
+    [C.COLLECTIBLE_MONGO_BABY]=familiar,[C.COLLECTIBLE_FATES_REWARD]=familiar,
     [C.COLLECTIBLE_WAFER]=resist, [C.COLLECTIBLE_SPOON_BENDER]=homing,
     [C.COLLECTIBLE_WOODEN_SPOON]=speed, [C.COLLECTIBLE_BELT]=speed,
     [C.COLLECTIBLE_BREAKFAST]=life, [C.COLLECTIBLE_LUNCH]=life, [C.COLLECTIBLE_DINNER]=life,
@@ -80,6 +92,8 @@ end
 -- discount pure duplicates, never a combined effect such as Sacred Heart.
 function Effects.adjustment(effect,player)
     if not effect then return 0 end
+    if effect.familiar and (player:GetActiveItem(0)==C.COLLECTIBLE_BOX_OF_FRIENDS
+        or player:HasCollectible(C.COLLECTIBLE_BFFS)) then return 2 end
     if effect.upgrade=="speed" then
         if player.MoveSpeed>=2 then return -3 end
         if player.MoveSpeed<0.9 then return 2 end
@@ -92,8 +106,28 @@ function Effects.adjustment(effect,player)
     return 0
 end
 
-function Effects.passiveValue(id,player)
-    return Effects.adjustment(passive[id],player)
+-- ItemConfig exposes immediate grants even for items without a hand-written
+-- entry. Use the same valuation for a choice, a purchase and a reroll.
+function Effects.passiveValue(id,state,config)
+    local player,role=state.player,state.role
+    local value=Effects.adjustment(passive[id],player)
+    if not config then return value end
+    local maxRed=config.AddMaxHearts or 0
+    local red=math.min(config.AddHearts or 0,math.max(0,role.maxRed+maxRed-role.red))
+    local shield=(config.AddSoulHearts or 0)+(config.AddBlackHearts or 0)
+    if not role.lost and not role.keeper then
+        if role.preserve or role.maxRed==0 then red=0 end
+        if role.soulCharge then shield=0 end
+        if red+shield>0 then
+            value=math.max(value,role.critical and 5 or 1)
+        elseif maxRed>0 and role.maxRed>0 then
+            value=math.max(value,1)
+        end
+    end
+    if (config.AddKeys or 0)>0 and state.seekKey then value=value+2 end
+    if (config.AddBombs or 0)>0 and state.bombs<=state.reserveBombs then value=value+2 end
+    if (config.AddCoins or 0)>0 and state.coins<15 then value=value+1 end
+    return value
 end
 
 local min,max = math.min,math.max
@@ -109,6 +143,10 @@ function Effects.score(effect,ctx,reusable)
         end
     end
     if effect.execute and ctx.mom and not ctx.satan then return 500,"execute" end
+    if effect.coin and (ctx.clear or ctx.coinHeal or ctx.hard) then
+        add(ctx.coinHeal and 95 or 18,"coin")
+    end
+    if effect.duplicate and ctx.familiars and (ctx.hard or ctx.danger) then add(85,"duplicate") end
     if effect.shield and ctx.danger and not ctx.protected then
         add(effect.contact and 220 or 230,"guard")
     end

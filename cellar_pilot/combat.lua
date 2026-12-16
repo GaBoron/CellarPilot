@@ -39,7 +39,7 @@ local function firingPosition(map, seen, p, e)
         local d, miss = max(dx,dy), min(dx,dy)
         local cost = node.steps*12 + miss*2.7 + abs(d-p.range)*0.58
             + max(0,d-p.range)*1.5
-            + max(0,85+e.size-d)*3
+            + max(0,min(85+e.size,p.range)-d)*3
         if cost < score and visible(map,c.x,c.y,x,y) then
             score, best = cost, c
         end

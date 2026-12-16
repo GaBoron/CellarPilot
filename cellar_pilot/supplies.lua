@@ -18,8 +18,9 @@ local function emptyPocket(player)
         and player:GetActiveItem(ActiveSlot.SLOT_POCKET2)==0
 end
 
-function Supplies.pickup(v,sub,player)
-    if v==PickupVariant.PICKUP_COLLECTIBLE and active[sub] and player:GetActiveItem(slot)==0 then
+function Supplies.pickup(v,sub,player,state)
+    if v==PickupVariant.PICKUP_COLLECTIBLE and (active[sub] or sub==C.COLLECTIBLE_RED_KEY
+        or (state.route=="Mega" and sub==C.COLLECTIBLE_DADS_KEY)) and player:GetActiveItem(slot)==0 then
         return 18,"Equip"
     elseif v==PickupVariant.PICKUP_LIL_BATTERY and sub~=BatterySubType.BATTERY_GOLDEN
         and ((player:GetActiveItem(slot)>0 and player:NeedsCharge(slot))
@@ -27,6 +28,9 @@ function Supplies.pickup(v,sub,player)
         return 31,"Recharge"
     elseif (v==PickupVariant.PICKUP_TAROTCARD or v==PickupVariant.PICKUP_PILL) and emptyPocket(player) then
         local isCard=v==PickupVariant.PICKUP_TAROTCARD
+        if isCard and sub==K.CARD_FOOL and state.route=="Beast" then return 4,"Save Fool" end
+        if isCard and sub==K.CARD_CRACKED_KEY and not state.needFool then return 28,"Cracked key" end
+        if state.needFool then return end
         local effect
         if isCard then effect=cards[sub] else effect=pillKind(sub,player) end
         if not effect then return end
@@ -48,7 +52,7 @@ local function reroll(room,state)
     local item=state.pedestals[1]
     if item.Price~=0 or item:IsShopItem() or item.OptionsPickupIndex~=0 then return false end
     local config=Isaac.GetItemConfig():GetCollectible(item.SubType)
-    return config and config.Quality and config.Quality+Effects.passiveValue(item.SubType,state.player)<=1
+    return config and config.Quality and config.Quality+Effects.passiveValue(item.SubType,state,config)<=1
         and not config:HasTags(ItemConfig.TAG_QUEST)
         and not config:HasTags(ItemConfig.TAG_GUPPY)
 end
@@ -71,10 +75,13 @@ end
 local function context(player,p,room,state,enemies,threats,fight)
     local red=player:GetHearts()
     local ctx={
+        coinHeal=p.role.keeper and red<p.role.maxRed,
+        familiars=p.role.id==PlayerType.PLAYER_LILITH or p.familiar,
         targets=0,total=0,health={},boss=room:GetType()==RoomType.ROOM_BOSS,
         clear=not not state,danger=false,protected=p.shield or p.immune>0,
         critical=p.hp<=2,red=red,missing=math.max(0,player:GetMaxHearts()-red),
-        canSoul=player:CanPickSoulHearts(),canBlack=player:CanPickBlackHearts(),
+        canSoul=not p.role.keeper and not p.role.lost and player:CanPickSoulHearts(),
+        canBlack=not p.role.keeper and not p.role.lost and player:CanPickBlackHearts(),
         cursed=Game():GetLevel():GetCurses()~=0,
         damage=math.max(0.5,player.Damage),speed=player.MoveSpeed,
         slowPlayer=player.MoveSpeed<1,grounded=not player.CanFly,
@@ -83,8 +90,8 @@ local function context(player,p,room,state,enemies,threats,fight)
             and not player:HasCollectible(C.COLLECTIBLE_WAFER),
         multiply={}
     }
+    ctx.freeHeal=p.role.preserve or p.role.lost or p.role.keeper or (state and state.redAvailable)
     if state then
-        ctx.freeHeal=state.redAvailable
         ctx.rewardTaken=fight.sawReward and #state.pedestals==0
         ctx.reroll=state.reroll
         ctx.collect=state.goal and state.goal.collect
@@ -171,6 +178,7 @@ end
 
 -- Inventory can change between the decision and the game's input query.
 function Supplies.matches(player,request)
+    if request.source=="Bomb" then return player:GetNumBombs()>0 or player:HasGoldenBomb() end
     if request.source=="Item" then
         if request.card and (player:GetCard(0)~=request.card or player:GetPill(0)~=request.color) then
             return false

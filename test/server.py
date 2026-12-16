@@ -21,7 +21,7 @@ def load_game():
     lua.execute("ItemConfig={} RoomDescriptor={} function BitSet128() return 0 end")
     enums = Path(os.environ.get("ISAAC_ENUMS", DEFAULT_ENUMS))
     lua.execute(enums.read_text(encoding="utf-8-sig"), name="@enums.lua")
-    lua.globals().modroot = (ROOT / "cellar_pilot").as_posix()
+    lua.globals().modroot = Path(os.environ.get("PILOT_MODROOT", ROOT / "cellar_pilot")).as_posix()
     lua.globals().testroot = (ROOT / "test").as_posix()
     return lua.execute((ROOT / "test/simulator.lua").read_text(encoding="utf-8"), name="@simulator.lua")
 
@@ -65,6 +65,12 @@ def check_decisions() -> dict[str, Any]:
 def check_supplies() -> dict[str, Any]:
     """Verify item, card, rune and pill choices and the resulting one-frame inputs."""
     return dict(load_game().supplies().items())
+
+
+@mcp.tool()
+def check_routes() -> dict[str, Any]:
+    """Exercise route switches, branch gates, payments and secret room inputs."""
+    return dict(load_game().routes().items())
 
 
 @mcp.tool()

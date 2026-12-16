@@ -1,5 +1,6 @@
 -- Minimal host for the actual mod callbacks. Positions are world pixels.
 local api, cb, game, room, level = {}, {}, {}, {}, {}
+game.TimeCounter=0
 local player, entities, rocks, tick, hotkey, paused, count, clear, status, door, exit
 local roomId, connections, keys
 local function vec(x,y) return {X=x,Y=y} end
@@ -33,13 +34,22 @@ Isaac = {
 Input = {IsButtonTriggered=function(k) return hotkey==k end}
 function game:GetRoom() return room end
 function game:GetLevel() return level end
+function game:GetStateFlag() return false end
+function game:IsGreedMode() return self.greed or false end
 function game:GetNumPlayers() return count end
 function game:GetFrameCount() return tick end
 function game:IsPaused() return paused end
 function level:GetCurrentRoomDesc() return {SafeGridIndex=roomId} end
+function level:GetCurrentRoomIndex() return roomId end
+function level:GetStageType() return StageType.STAGETYPE_ORIGINAL end
 function level:GetCurses() return 0 end
 function level:GetStage() return 1 end
 function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
+function room:GetRoomShape() return RoomShape.ROOMSHAPE_1x1 end
+function room:IsMirrorWorld() return false end
+function room:GetDoorSlotPosition(slot)
+    return ({vec(0,160),vec(280,0),vec(560,160),vec(280,320)})[slot+1]
+end
 function room:GetGridWidth() return 15 end
 function room:GetGridSize() return 135 end
 function room:GetGridPosition(i) return vec(i%15*40,math.floor(i/15)*40) end
@@ -49,7 +59,9 @@ function room:GetGridCollision(i)
     return rocks[i] and 3 or 0
 end
 function room:GetGridEntity(i)
-    if exit and i==67 then return {GetType=function() return GridEntityType.GRID_TRAPDOOR end} end
+    if exit and i==67 then
+        return {GetType=function() return GridEntityType.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
+    end
 end
 function room:IsClear() return clear end
 function room:GetType() return exit and RoomType.ROOM_BOSS or RoomType.ROOM_DEFAULT end
@@ -70,8 +82,13 @@ local function init()
     function player:IsDead() return false end
     function player:HasWeaponType() return false end
     function player:GetNumCoins() return 0 end
+    function player:GetCollectibleCount() return self.items or 0 end
     function player:GetNumKeys() return keys end
     function player:HasGoldenKey() return false end
+    function player:HasGoldenBomb() return false end
+    function player:GetEffects()
+        return {HasNullEffect=function() return self.ghost==true end}
+    end
     function player:GetTrinketMultiplier() return 0 end
     function player:HasTrinket() return false end
     function player:HasCollectible() return false end
@@ -217,6 +234,18 @@ function api.supplies()
     return dofile(testroot.."/supply_cases.lua")(setup,entity,pickup,step,input,move,room,game)
 end
 
+function api.routes()
+    local function setup(items,continued)
+        init()
+        if continued then cb[C.MC_POST_GAME_STARTED](nil,true) end
+        clear,entities,roomId=true,items or {},84
+        function player:CanPickRedHearts() return self.health<self:GetMaxHearts() end
+        return player
+    end
+    return dofile(testroot.."/route_cases.lua")(setup,entity,pickup,step,input,move,room,level,game,
+        function() return status end,function(value) clear=value end)
+end
+
 -- Inspect actual movement through the callback, including collisions with
 -- unwanted pickups before the intended one is reached.
 function api.decisions()
@@ -289,6 +318,18 @@ function api.decisions()
     end
     setup({low,high})
     assert(first()==7,"took nearest pedestal")
+    local config=Isaac.GetItemConfig
+    function Isaac.GetItemConfig()
+        return {GetCollectible=function(_,id)
+            return {Type=ItemType.ITEM_PASSIVE,Quality=id==2 and 4 or 1,AddSoulHearts=id==1 and 2 or 0}
+        end}
+    end
+    setup({low,high})
+    player.health=1
+    assert(first()==6,"ignored an unlisted item's soul hearts when critical")
+    setup({low,high})
+    assert(first()==7,"overvalued soul hearts when healthy")
+    Isaac.GetItemConfig=config
     high.Position=vec(360,160)
     setup({high,red})
     function player:GetHearts() return 1 end

@@ -14,18 +14,19 @@ async def main():
     params = StdioServerParameters(command=sys.executable,
                                    args=[str(Path(__file__).with_name("server.py"))],
                                    env={k: v for k, v in os.environ.items()
-                                        if k in ("PYTHONPATH", "ISAAC_ENUMS", "PYTHONDONTWRITEBYTECODE")})
+                                        if k in ("PYTHONPATH", "ISAAC_ENUMS", "PILOT_MODROOT", "PYTHONDONTWRITEBYTECODE")})
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
-            assert set(names) == {"simulate", "benchmark", "check_controls", "check_decisions", "check_supplies"}
+            checks = ["check_controls", "check_decisions", "check_supplies", "check_routes"]
+            assert set(names) == {"simulate", "benchmark", *checks}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:
-                tasks = [("check_controls", {}), ("check_decisions", {}), ("check_supplies", {})]
+                tasks = [(check, {}) for check in checks]
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
             failures = []
             for name, arguments in tasks:

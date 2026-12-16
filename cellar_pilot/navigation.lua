@@ -77,6 +77,9 @@ function Nav.chooseDoor(graph, current, doors, state)
                 if graph[id] then
                     visited[id] = true
                     queue[#queue+1] = {id=id, first=first}
+                    if graph[id].exit and not doors.exit then
+                        candidates[#candidates+1]={door=door,first=first,exit=true}
+                    end
                 else
                     candidates[#candidates+1] = {door=door, first=first}
                 end
@@ -85,10 +88,10 @@ function Nav.chooseDoor(graph, current, doors, state)
     end
     local best, score = nil, math.huge
     for _, route in ipairs(candidates) do
-        local tier = Strategy.roomTier(route.door,state,needsKey)
+        local tier = route.exit and 4 or Strategy.roomTier(route.door,state,needsKey)
         if tier and tier < score then score, best = tier, route.first end
     end
-    return best
+    return best,score
 end
 
 return Nav

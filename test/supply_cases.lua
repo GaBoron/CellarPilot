@@ -50,6 +50,22 @@ return function(setup,entity,pickup,step,input,move,room,game)
     local boss=foe(380,160)
     boss.boss=true
     p=setup(false,{boss})
+    p.active,p.charged=C.COLLECTIBLE_BOX_OF_FRIENDS,true
+    start(nil)
+    p=setup(false,{boss})
+    function p:GetPlayerType() return PlayerType.PLAYER_LILITH end
+    p.active,p.charged=C.COLLECTIBLE_BOX_OF_FRIENDS,true
+    start(item)
+    p=setup(true)
+    function p:GetPlayerType() return PlayerType.PLAYER_KEEPER end
+    p.active,p.charged,p.health=C.COLLECTIBLE_WOODEN_NICKEL,true,2
+    start(item)
+    p=setup(true)
+    function p:GetPlayerType() return PlayerType.PLAYER_EVE end
+    function p:GetSoulHearts() return 4 end
+    p.active,p.charged,p.health=C.COLLECTIBLE_YUM_HEART,true,2
+    start(nil)
+    p=setup(false,{boss})
     p.active,p.charged=C.COLLECTIBLE_BOOK_OF_BELIAL,true
     start(item)
     step()

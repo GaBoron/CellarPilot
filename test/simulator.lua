@@ -378,9 +378,44 @@ function api.unlockCase(effect,flags)
     return input(A.ACTION_ITEM,nil,InputHook.IS_ACTION_TRIGGERED)==true
 end
 
-function api.switchRoom(id,route,seed,flags)
+local function prepareRole(id,route,seed,flags)
     init()
     grants(id,flags)
+    math.randomseed(seed)
+    local T=PlayerType
+    function player:GetPlayerType() return id end
+    player.ControllerIndex=0
+    player.MoveSpeed=math.random(85,135)/100
+    player.CanFly=id==T.PLAYER_AZAZEL or id==T.PLAYER_THELOST or id==T.PLAYER_THELOST_B
+    player.Position=vec(math.random(1,13)*40,160)
+    if id==T.PLAYER_THEFORGOTTEN_B or id==T.PLAYER_JACOB then
+        local other=setmetatable({},{__index=player})
+        function other:GetPlayerType()
+            return id==T.PLAYER_JACOB and T.PLAYER_ESAU or T.PLAYER_THESOUL_B
+        end
+        function other:GetOtherTwin() return player end
+        function player:GetOtherTwin() return other end
+        function game:GetNumPlayers() return 2 end
+        function Isaac.GetPlayer(i) return i==0 and player or other end
+    end
+    game.greed=route==12
+    if game.greed then game:GetLevel().GreedModeWave=1 end
+end
+
+function api.routeChain(id,route,seed,flags)
+    prepareRole(id,route,seed,flags)
+    local function enter(index,items,newLevel)
+        roomId,entities,clear=index,items,true
+        player.Position,player.Velocity=vec(280,160),vec(0,0)
+        if newLevel then cb[C.MC_POST_NEW_LEVEL]() end
+        cb[C.MC_POST_NEW_ROOM]()
+    end
+    return dofile(testroot.."/route_chain.lua")(route,player,room,game,entity,pickup,enter,
+        step,input,move,distance,function() return status end)
+end
+
+function api.switchRoom(id,route,seed,flags)
+    prepareRole(id,route,seed,flags)
     return dofile(testroot.."/switch_room.lua")(id,route,seed,player,room,game,entities,
         entity,step,move,vec,distance,function() return status end)
 end

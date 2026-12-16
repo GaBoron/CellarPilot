@@ -23,7 +23,7 @@ async def main():
             checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field",
                       "check_attacks", "check_pickups", "check_catalog", "check_forgotten"]
             assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", "compare_inputs",
-                                  "switch_matrix", "inventory_matrix", "check_unlocked", *checks}
+                                  "switch_matrix", "route_matrix", "inventory_matrix", "check_unlocked", *checks}
             if os.environ.get("PILOT_TEST_SAVE"):
                 checks.append("check_unlocked")
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
@@ -33,6 +33,7 @@ async def main():
             else:
                 tasks = [(check, {}) for check in checks]
                 tasks.append(("inventory_matrix", {}))
+                tasks.append(("route_matrix", {"seed": 166296294}))
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
                 # Cover all four openings, side entries, pits, spawns and intercepted shots.
                 tasks.append(("benchmark", {"scenario": "nest", "runs": 32}))
@@ -44,8 +45,8 @@ async def main():
                     raise RuntimeError(reply.content[0].text)
                 result = reply.structuredContent or json.loads(reply.content[0].text)
                 print(json.dumps(result, ensure_ascii=False), flush=True)
-                if name == "benchmark" and result["failed"]:
-                    failures.append(arguments["scenario"])
+                if name in ("benchmark", "route_matrix", "switch_matrix") and result["failed"]:
+                    failures.append(arguments.get("scenario", name))
     if failures and len(sys.argv) == 1:
         raise SystemExit("Failed default benchmarks: " + ", ".join(failures))
 

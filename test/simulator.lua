@@ -36,6 +36,7 @@ function game:GetNumPlayers() return count end
 function game:GetFrameCount() return tick end
 function game:IsPaused() return paused end
 function level:GetCurrentRoomDesc() return {SafeGridIndex=roomId} end
+function level:GetCurses() return 0 end
 function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
 function room:GetGridWidth() return 15 end
 function room:GetGridSize() return 135 end
@@ -69,6 +70,11 @@ local function init()
     function player:GetNumCoins() return 0 end
     function player:GetNumKeys() return keys end
     function player:HasGoldenKey() return false end
+    function player:GetTrinketMultiplier() return 0 end
+    function player:HasTrinket() return false end
+    function player:HasCollectible() return false end
+    function player:GetHearts() return 6 end
+    function player:GetSoulHearts() return 0 end
     cb[C.MC_POST_GAME_STARTED]()
 end
 local function step(key)
@@ -163,6 +169,122 @@ local function pickup(variant,x,y,seed)
     function item:ToPickup() return self end
     function item:IsShopItem() return self.Price~=0 end
     return item
+end
+
+-- Inspect actual movement through the callback, including collisions with
+-- unwanted pickups before the intended one is reached.
+function api.decisions()
+    local V,H=PickupVariant,HeartSubType
+    REPENTANCE_PLUS=true
+    local function setup(items)
+        init()
+        clear,entities=true,items
+        player.Position=vec(280,160)
+        function player:CanPickRedHearts() return true end
+        function player:CanPickSoulHearts() return true end
+    end
+    local function first()
+        for frame=1,200 do
+            step(frame==1 and Keyboard.KEY_F8 or nil)
+            if input(A.ACTION_RIGHT)==nil then return "manual" end
+            move(player.Size)
+            for _,item in ipairs(entities) do
+                if distance(item.Position,player.Position)<20 then return item.InitSeed end
+            end
+        end
+        return "timeout"
+    end
+    local chest=pickup(V.PICKUP_LOCKEDCHEST,360,160,1)
+    local coin=pickup(V.PICKUP_COIN,480,160,2)
+    setup({chest,coin})
+    keys=1
+    assert(first()==2,"spent the last key in transit")
+    setup({chest})
+    keys=1
+    assert(first()=="manual")
+    setup({chest})
+    keys=2
+    assert(first()==1)
+    setup({chest})
+    function player:HasGoldenKey() return true end
+    assert(first()==1)
+    setup({chest})
+    keys=5
+    function player:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_PAY_TO_PLAY end
+    assert(first()=="manual","spent coins")
+    function player:GetTrinketMultiplier(id) return id==TrinketType.TRINKET_PAPER_CLIP and 1 or 0 end
+    step(Keyboard.KEY_F8)
+    assert(first()==1)
+
+    local mimic=pickup(V.PICKUP_MIMICCHEST,360,160,3)
+    setup({mimic,coin})
+    assert(first()==2,"walked into mimic")
+    setup({mimic})
+    function player:HasTrinket(id) return id==TrinketType.TRINKET_FLAT_FILE end
+    assert(first()==3)
+
+    local blended=pickup(V.PICKUP_HEART,360,160,4)
+    blended.SubType=H.HEART_BLENDED
+    local red=pickup(V.PICKUP_HEART,440,160,5)
+    setup({blended,red})
+    assert(first()==5,"wasted blended heart")
+    setup({blended,red})
+    function player:CanPickRedHearts() return false end
+    assert(first()==4)
+
+    local low=pickup(V.PICKUP_COLLECTIBLE,360,160,6)
+    local high=pickup(V.PICKUP_COLLECTIBLE,440,160,7)
+    low.SubType,high.SubType=1,2
+    low.OptionsPickupIndex,high.OptionsPickupIndex=1,1
+    function Isaac.GetItemConfig()
+        return {GetCollectible=function(_,id)
+            return {Type=ItemType.ITEM_PASSIVE,Quality=id==2 and 4 or 1}
+        end}
+    end
+    setup({low,high})
+    assert(first()==7,"took nearest pedestal")
+    high.Position=vec(360,160)
+    setup({high,red})
+    function player:GetHearts() return 1 end
+    assert(first()==5,"ignored critical health")
+    setup({high})
+    high.Price=-1
+    assert(first()=="manual","accepted deal")
+    high.Price=0
+    high.Position=vec(440,160)
+    setup({low,high})
+    function level:GetCurses() return LevelCurse.CURSE_OF_BLIND end
+    assert(first()=="manual","used hidden quality")
+    function level:GetCurses() return 0 end
+
+    local function branch(hp,clips,haveKey)
+        setup({})
+        keys=haveKey and 1 or 0
+        function player:GetHearts() return hp end
+        function player:GetTrinketMultiplier() return clips end
+        local function gate(id,kind,x,y,locked)
+            return {TargetRoomIndex=id,TargetRoomType=kind,Position=vec(x,y),
+                IsLocked=function() return locked end, IsOpen=function() return not locked end}
+        end
+        connections={{
+            [0]=gate(2,RoomType.ROOM_DEFAULT,0,160,false),
+            [1]=gate(3,RoomType.ROOM_TREASURE,280,0,true),
+            [2]=gate(4,RoomType.ROOM_BOSS,560,160,false),
+            [3]=gate(5,RoomType.ROOM_PLANETARIUM,280,320,true)
+        }}
+        for frame=1,160 do
+            step(frame==1 and Keyboard.KEY_F8 or nil)
+            move(player.Size)
+            for _,d in pairs(connections[1]) do
+                if distance(player.Position,d.Position)<36 then return d.TargetRoomType end
+            end
+        end
+    end
+    assert(branch(6,1,false)==RoomType.ROOM_DEFAULT)
+    assert(branch(6,0,true)==RoomType.ROOM_PLANETARIUM)
+    assert(branch(6,3,false)==RoomType.ROOM_PLANETARIUM)
+    assert(branch(1,0,false)==RoomType.ROOM_BOSS)
+    return {locks="pass",hazards="pass",hearts="pass",choices="pass",branches="pass"}
 end
 
 -- The key is one room beyond a locked treasure branch. The player must

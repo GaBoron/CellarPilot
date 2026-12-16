@@ -31,24 +31,23 @@ local function log(message)
     Isaac.DebugString("[Cellar Pilot] "..message)
 end
 
-local function selectGoal(map, seen, goals, doors, id, frame, hasKey)
-    local best, score = nil, math.huge
+local function selectGoal(map, seen, goals, doors, id, frame, state)
+    local best, steps = nil, math.huge
     local function reachable(g)
         if (skipped[g.key] or 0) > frame then return nil end
         return seen[Nav.index(map,g.x,g.y)]
     end
     for _, g in ipairs(goals) do
         local node = reachable(g)
-        if node then
-            local cost = g.rank*100 + node.steps
-            if cost < score then best, score = g, cost end
+        if node and (not best or g.rank < best.rank or (g.rank == best.rank and node.steps < steps)) then
+            best, steps = g, node.steps
         end
     end
     local available = {}
     for _, door in ipairs(doors) do
         if reachable(door) then available[#available+1] = door end
     end
-    local route = Nav.chooseDoor(graph,id,available,hasKey)
+    local route = Nav.chooseDoor(graph,id,available,state)
     return best or route
 end
 
@@ -81,19 +80,22 @@ local function update()
     end
     local frame = game:GetFrameCount()
     local p = World.player(player)
-    local map, enemies, threats, goals, doors = World.scan(room,level,player)
+    local map, enemies, threats, goals, doors, state = World.scan(room,level,player)
     local seen = Nav.reachable(map,p)
     local goal
     if room:IsClear() then
-        local hasKey = player:GetNumKeys() > 0 or player:HasGoldenKey()
-        goal = selectGoal(map,seen,goals,doors,level:GetCurrentRoomDesc().SafeGridIndex,frame,hasKey)
+        goal = selectGoal(map,seen,goals,doors,level:GetCurrentRoomDesc().SafeGridIndex,frame,state)
         -- Some hazards remain active indefinitely after the doors open.
         -- Avoid them on the way out without treating them as combat targets.
         enemies = {}
-        if goal and goal.collect and #map.exits > 0 then
-            for _, exit in ipairs(map.exits) do
-                map.cells[Nav.index(map,exit.x,exit.y)] = nil
+        local replan = false
+        for _, other in ipairs(goals) do
+            if goal and other ~= goal and (other.protect or (goal.collect and not other.collect)) then
+                map.cells[Nav.index(map,other.x,other.y)] = nil
+                replan = true
             end
+        end
+        if replan then
             seen = Nav.reachable(map,p)
             if not seen[Nav.index(map,goal.x,goal.y)] then
                 skipped[goal.key] = frame+300

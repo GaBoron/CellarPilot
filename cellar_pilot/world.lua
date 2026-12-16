@@ -1,12 +1,8 @@
 local Nav = include("navigation")
+local Strategy = include("strategy")
 local World = {}
 local Grid, Collision = GridEntityType, GridCollisionClass
-local Entity, Pickup, RoomKind = EntityType, PickupVariant, RoomType
-local ranks = {
-    [RoomKind.ROOM_TREASURE]=0, [RoomKind.ROOM_PLANETARIUM]=1,
-    [RoomKind.ROOM_BOSS]=5, [RoomKind.ROOM_DEFAULT]=10,
-    [RoomKind.ROOM_MINIBOSS]=12
-}
+local Entity, RoomKind = EntityType, RoomType
 local function point(v)
     return {x=v.X,y=v.Y}
 end
@@ -41,42 +37,12 @@ local function grid(room, flying)
             map.cells[i] = point(pos)
             if kind == Grid.GRID_TRAPDOOR and room:GetType() == RoomKind.ROOM_BOSS then
                 local exit = point(pos)
-                exit.label, exit.key, exit.rank = "Descend", "exit"..i, 8
+                exit.label, exit.key, exit.rank = "Descend", "exit"..i, Strategy.finish
                 map.exits[#map.exits+1] = exit
             end
         end
     end
     return map
-end
-
-local function canTakeHeart(player, sub)
-    local heart = HeartSubType
-    if sub == heart.HEART_BLACK then return player:CanPickBlackHearts() end
-    if sub == heart.HEART_GOLDEN then return player:CanPickGoldenHearts() end
-    if sub == heart.HEART_BONE then return player:CanPickBoneHearts() end
-    if sub == heart.HEART_ROTTEN then return player:CanPickRottenHearts() end
-    if sub == heart.HEART_ETERNAL then return true end
-    if sub == heart.HEART_SOUL or sub == heart.HEART_HALF_SOUL then
-        return player:CanPickSoulHearts()
-    end
-    return player:CanPickRedHearts() or (sub == heart.HEART_BLENDED and player:CanPickSoulHearts())
-end
-
-local function value(item, player)
-    local v, sub = item.Variant, item.SubType
-    if item.Price ~= 0 or item:IsShopItem() then return nil end
-    if v == Pickup.PICKUP_COLLECTIBLE and sub > 0 then
-        local config = Isaac.GetItemConfig():GetCollectible(sub)
-        if config and config.Type ~= ItemType.ITEM_ACTIVE then return 1 end
-    elseif v == Pickup.PICKUP_HEART and canTakeHeart(player,sub) then return 2
-    elseif v == Pickup.PICKUP_KEY and player:GetNumKeys() < 99 then return 3
-    elseif v == Pickup.PICKUP_COIN and sub ~= CoinSubType.COIN_STICKYNICKEL
-        and player:GetNumCoins() < 99 then return 4
-    elseif v == Pickup.PICKUP_BOMB and (sub == BombSubType.BOMB_NORMAL
-        or sub == BombSubType.BOMB_DOUBLEPACK or sub == BombSubType.BOMB_GOLDEN)
-        and player:GetNumBombs() < 99 then return 4
-    elseif v == Pickup.PICKUP_CHEST and sub ~= 0 then return 5
-    elseif v == Pickup.PICKUP_BIGCHEST or v == Pickup.PICKUP_TROPHY then return 8 end
 end
 
 local function doors(room, level)
@@ -85,10 +51,10 @@ local function doors(room, level)
         local door = room:GetDoor(slot)
         if door then
             local kind, id = door.TargetRoomType, door.TargetRoomIndex
-            local rank = ranks[kind]
+            local label = Strategy.rooms[kind]
             local locked = (kind == RoomKind.ROOM_TREASURE or kind == RoomKind.ROOM_PLANETARIUM)
                 and not door:IsOpen() and door:IsLocked()
-            if rank and id >= 0 and (door:IsOpen() or locked) then
+            if label and id >= 0 and (door:IsOpen() or locked) then
                 local desc = level:GetRoomByIdx(id)
                 if desc and desc.SafeGridIndex >= 0 then id = desc.SafeGridIndex end
                 local pos = door.Position
@@ -96,8 +62,7 @@ local function doors(room, level)
                 local dx = d == 0 and -1 or d == 2 and 1 or 0
                 local dy = d == 1 and -1 or d == 3 and 1 or 0
                 result[#result+1] = {
-                    id=id, key="door"..slot, rank=rank, label=kind == RoomKind.ROOM_BOSS
-                        and "Boss" or (rank <= 1 and "Treasure" or "Explore"),
+                    id=id, key="door"..slot, kind=kind, label=label,
                     x=pos.X-40*dx, y=pos.Y-40*dy, dx=dx, dy=dy, locked=locked
                 }
             end
@@ -123,18 +88,20 @@ function World.scan(room, level, player)
     local map = grid(room,flying)
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
+    local state = clear and Strategy.inventory(player,level)
     for _, e in ipairs(Isaac.GetRoomEntities()) do
         local kind, variant = e.Type, e.Variant
         if kind == Entity.ENTITY_PICKUP then
             local item = e:ToPickup()
-            local rank = clear and value(item,player)
+            local rank, label = Strategy.pickup(item,state)
             if rank then
                 local goal = point(e.Position)
                 goal.rank, goal.key = rank, "item"..e.InitSeed
-                goal.collect = rank < 8
-                goal.label = goal.collect and "Collect" or "Finish"
+                goal.collect = rank < Strategy.finish
+                goal.protect = Strategy.protect(item)
+                goal.label = label or "Collect"
                 goals[#goals+1] = goal
-            elseif item.Price ~= 0 or item:IsShopItem() or variant == Pickup.PICKUP_COLLECTIBLE then
+            elseif Strategy.protect(item) then
                 map.cells[Nav.index(map,e.Position.X,e.Position.Y)] = nil
             end
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
@@ -159,7 +126,7 @@ function World.scan(room, level, player)
     end
     link(map)
     for _, exit in ipairs(map.exits) do goals[#goals+1] = exit end
-    return map, enemies, threats, goals, clear and doors(room,level) or {}
+    return map, enemies, threats, goals, clear and doors(room,level) or {}, state
 end
 
 return World

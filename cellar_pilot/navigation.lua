@@ -1,4 +1,5 @@
 local Nav = {}
+local Strategy = include("strategy")
 local abs, floor = math.abs, math.floor
 
 function Nav.index(map, x, y)
@@ -57,11 +58,11 @@ end
 
 -- Search the observed room graph for the nearest unexplored branch.
 -- Entering a large room through different cells still uses its SafeGridIndex.
-function Nav.chooseDoor(graph, current, doors, hasKey)
+function Nav.chooseDoor(graph, current, doors, state)
     graph[current] = doors
     local visited = {[current]=true}
-    local queue = {{id=current, depth=0}}
-    local best, score = nil, math.huge
+    local queue = {{id=current}}
+    local candidates, needsKey = {}, false
     local head = 1
     while head <= #queue do
         local entry = queue[head]
@@ -69,17 +70,23 @@ function Nav.chooseDoor(graph, current, doors, hasKey)
         for _, door in ipairs(graph[entry.id]) do
             local id = door.id
             -- Keep locked branches in memory when a key is found elsewhere.
-            if not visited[id] and (not door.locked or hasKey) then
+            if door.locked and not state.unlock and not graph[id] then
+                needsKey = state.seekKey
+            elseif not visited[id] and (not door.locked or state.unlock) then
                 local first = entry.first or door
                 if graph[id] then
                     visited[id] = true
-                    queue[#queue+1] = {id=id, depth=entry.depth+1, first=first}
+                    queue[#queue+1] = {id=id, first=first}
                 else
-                    local cost = door.rank + entry.depth * 3
-                    if cost < score then score, best = cost, first end
+                    candidates[#candidates+1] = {door=door, first=first}
                 end
             end
         end
+    end
+    local best, score = nil, math.huge
+    for _, route in ipairs(candidates) do
+        local tier = Strategy.roomTier(route.door,state,needsKey)
+        if tier and tier < score then score, best = tier, route.first end
     end
     return best
 end

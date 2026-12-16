@@ -54,6 +54,12 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
 
 
 @mcp.tool()
+def check_decisions() -> dict[str, Any]:
+    """Check which pickup is actually touched under different inventory and room conditions."""
+    return dict(load_game().decisions().items())
+
+
+@mcp.tool()
 def check_controls() -> dict[str, Any]:
     """Check enable/disable, scope and paused input behavior through registered callbacks."""
     return dict(load_game().check().items())

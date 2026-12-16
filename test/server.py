@@ -1,0 +1,63 @@
+"""Headless standard I/O MCP server for repeatable Cellar Pilot playtests."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '.deps'))
+from typing import Any, Literal
+
+from lupa.lua53 import LuaRuntime
+from mcp.server.fastmcp import FastMCP
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
+mcp = FastMCP("Cellar Pilot Lab")
+Scenario = Literal["pursuit", "crossfire", "pillars", "route", "boss", "maze"]
+
+
+def load_game():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("ItemConfig={} RoomDescriptor={} function BitSet128() return 0 end")
+    enums = Path(os.environ.get("ISAAC_ENUMS", DEFAULT_ENUMS))
+    lua.execute(enums.read_text(encoding="utf-8-sig"), name="@enums.lua")
+    lua.globals().modroot = (ROOT / "cellar_pilot").as_posix()
+    return lua.execute((ROOT / "test/simulator.lua").read_text(encoding="utf-8"), name="@simulator.lua")
+
+
+def play(scenario, seed, frames, trace):
+    outcome, samples = load_game().run(scenario, seed, frames, trace)
+    result = dict(outcome.items())
+    if trace:
+        result["trace"] = [samples[i] for i in range(1, len(samples)+1)]
+    return result
+
+
+@mcp.tool()
+def simulate(scenario: Scenario, seed: int = 1, frames: int = 1500, sample_every: int = 0) -> dict[str, Any]:
+    """Play a bounded Lua episode. Optional frame samples show movement, HP and targeting."""
+    if not 1 <= frames <= 3600 or not 0 <= sample_every <= 3600:
+        raise ValueError("frames 1..3600, sample_every 0..3600")
+    return play(scenario, seed, frames, max(10, sample_every) if sample_every else 0)
+
+
+@mcp.tool()
+def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[str, Any]:
+    """Compare outcomes on consecutive layout and enemy seeds."""
+    if not 1 <= runs <= 40:
+        raise ValueError("runs 1..40")
+    results = [play(scenario, seed, 1500, 0) for seed in range(first_seed, first_seed+runs)]
+    return {"scenario": scenario, "runs": runs,
+            "won": sum(r["result"] == "win" for r in results),
+            "damage": sum(r["hits"] for r in results),
+            "mean_frames": round(sum(r["frames"] for r in results)/runs),
+            "failed": [r for r in results if r["result"] != "win"]}
+
+
+@mcp.tool()
+def check_controls() -> dict[str, Any]:
+    """Check enable/disable, scope and paused input behavior through registered callbacks."""
+    return dict(load_game().check().items())
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

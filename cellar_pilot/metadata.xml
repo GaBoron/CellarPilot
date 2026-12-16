@@ -1,0 +1,6 @@
+<metadata>
+    <name>Cellar Pilot | 地下室托管</name>
+    <directory>cellar_pilot</directory>
+    <description>普通单人局中按 F8 切换自动移动、射击、拾取和探索。默认关闭。F7 切换仅战斗模式。</description>
+    <tag id="Lua"/>
+</metadata>

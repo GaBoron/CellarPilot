@@ -1,0 +1,36 @@
+"""Run a suite or inspect one episode through the actual stdio MCP transport."""
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '.deps'))
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def main():
+    params = StdioServerParameters(command=sys.executable,
+                                   args=[str(Path(__file__).with_name("server.py"))],
+                                   env={k: v for k, v in os.environ.items()
+                                        if k in ("PYTHONPATH", "ISAAC_ENUMS", "PYTHONDONTWRITEBYTECODE")})
+    async with stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+            names = [tool.name for tool in (await session.list_tools()).tools]
+            assert set(names) == {"simulate", "benchmark", "check_controls"}
+            cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze"]
+            if len(sys.argv) > 1:
+                tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
+            else:
+                tasks = [("check_controls", {})] + [("benchmark", {"scenario": s}) for s in cases]
+            for name, arguments in tasks:
+                reply = await session.call_tool(name, arguments)
+                if reply.isError:
+                    raise RuntimeError(reply.content[0].text)
+                print(json.dumps(reply.structuredContent, ensure_ascii=False) if reply.structuredContent is not None else reply.content[0].text, flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,0 +1,207 @@
+-- Minimal host for the actual mod callbacks. Positions are world pixels.
+local api, cb, game, room, level = {}, {}, {}, {}, {}
+local player, entities, rocks, tick, hotkey, paused, count, clear, status, door, exit
+local function vec(x,y) return {X=x,Y=y} end
+local function distance(a,b)
+    return math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)
+end
+local function entity(kind,x,y,size)
+    local e = {Type=kind,Position=vec(x,y),Velocity=vec(0,0),Size=size,Variant=0}
+    function e:IsActiveEnemy() return self.Type == 10 end
+    function e:IsVulnerableEnemy() return true end
+    function e:HasEntityFlags() return false end
+    return e
+end
+function Game() return game end
+function GetPtrHash(e) return e end
+function include(name) return dofile(modroot.."/"..name..".lua") end
+function RegisterMod()
+    return {
+        AddCallback=function(_,id,f) cb[id]=f end,
+        AddPriorityCallback=function(_,id,_,f) cb[id]=f end
+    }
+end
+Isaac = {
+    DebugString=function(msg) if msg:find(".lua:",1,true) then error(msg) end end,
+    GetPlayer=function() return player end,
+    GetRoomEntities=function() return entities end,
+    GetScreenHeight=function() return 300 end,
+    RenderText=function(s) status=s end
+}
+Input = {IsButtonTriggered=function(k) return hotkey==k end}
+function game:GetRoom() return room end
+function game:GetLevel() return level end
+function game:GetNumPlayers() return count end
+function game:GetFrameCount() return tick end
+function game:IsPaused() return paused end
+function level:GetCurrentRoomDesc() return {SafeGridIndex=1} end
+function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
+function room:GetGridWidth() return 15 end
+function room:GetGridSize() return 135 end
+function room:GetGridPosition(i) return vec(i%15*40,math.floor(i/15)*40) end
+function room:IsPositionInRoom(p) return p.X>=20 and p.X<540 and p.Y>=20 and p.Y<300 end
+function room:GetGridCollision(i)
+    if not self:IsPositionInRoom(self:GetGridPosition(i)) then return 4 end
+    return rocks[i] and 3 or 0
+end
+function room:GetGridEntity(i)
+    if exit and i==67 then return {GetType=function() return GridEntityType.GRID_TRAPDOOR end} end
+end
+function room:IsClear() return clear end
+function room:GetType() return exit and RoomType.ROOM_BOSS or RoomType.ROOM_DEFAULT end
+function room:GetDoor(slot)
+    if door and slot==2 then
+        return {Position=vec(560,160),TargetRoomType=1,TargetRoomIndex=2,IsOpen=function() return true end}
+    end
+end
+include("main")
+local C, A = ModCallbacks, ButtonAction
+local function init()
+    tick,hotkey,paused,count,clear,status,door,exit = 0,nil,false,1,false,"",false,false
+    entities, rocks = {}, {}
+    player = entity(1,80,160,10)
+    player.ControlsEnabled,player.MoveSpeed,player.ShotSpeed,player.TearRange=true,1,1,260
+    function player:IsDead() return false end
+    function player:HasWeaponType() return false end
+    function player:GetNumCoins() return 0 end
+    cb[C.MC_POST_GAME_STARTED]()
+end
+local function step(key)
+    tick,hotkey=tick+1,key
+    cb[C.MC_POST_UPDATE]()
+    cb[C.MC_POST_RENDER]()
+end
+local function input(a,who,hook)
+    return cb[C.MC_INPUT_ACTION](nil,who or player,hook or InputHook.GET_ACTION_VALUE,a)
+end
+function api.check()
+    init()
+    step()
+    assert(input(0)==nil)
+    step(Keyboard.KEY_F8)
+    assert(input(0)==0 and input(A.ACTION_BOMB)==nil and input(0,{})==nil)
+    paused=true
+    assert(input(0)==nil)
+    paused=false
+    step(Keyboard.KEY_F8)
+    assert(input(0)==nil)
+    count=2
+    step(Keyboard.KEY_F8)
+    assert(input(0)==nil)
+    return {controls="pass"}
+end
+
+local function blocked(x,y)
+    return room:GetGridCollision(math.floor(y/40+0.5)*15+math.floor(x/40+0.5))~=0
+end
+local function axis(positive,negative)
+    return (input(positive) or 0)-(input(negative) or 0)
+end
+local function move()
+    local p,v=player.Position,player.Velocity
+    local x,y=axis(1,0),axis(3,2)
+    local speed=5.5/math.max(1,math.sqrt(x*x+y*y))
+    v.X,v.Y=v.X*0.75+x*speed*0.25,v.Y*0.75+y*speed*0.25
+    if not blocked(p.X+v.X,p.Y) then p.X=p.X+v.X end
+    if not blocked(p.X,p.Y+v.Y) then p.Y=p.Y+v.Y end
+end
+function api.run(mode,seed,limit,interval)
+    init()
+    math.randomseed(seed)
+    local trace, tears, hits, lastHit, lastShot = {},{},0,-50,-15
+    local route = mode=="route" or mode=="maze"
+    local boss = mode=="boss"
+    local foes = route and 0 or (mode=="crossfire" and 2 or 1)
+    local coin
+    if route then
+        door,clear=true,true
+        coin=entity(5,200,math.random(1,7)*40,8)
+        coin.Variant,coin.Price,coin.InitSeed=PickupVariant.PICKUP_COIN,0,1
+        function coin:ToPickup() return self end
+        function coin:IsShopItem() return false end
+        entities[1]=coin
+    end
+    if mode=="pillars" or mode=="maze" then
+        for row=2,6 do rocks[row*15+7]=true end
+    end
+    for i=1,foes do
+        local e=entity(10,math.random(360,500),math.random(42,278),boss and 24 or 13)
+        e.HitPoints=boss and 15 or 4
+        entities[i]=e
+    end
+    local p=player.Position
+    local function finish(result)
+        return {result=result,seed=seed,frames=tick,hits=hits,foes=foes,
+            x=math.floor(p.X),y=math.floor(p.Y),status=status},trace
+    end
+    local function hit()
+        if tick-lastHit>30 then hits,lastHit=hits+1,tick end
+    end
+    for frame=1,limit do
+        step(frame==1 and Keyboard.KEY_F8 or nil)
+        move()
+        if coin and distance(coin.Position,p)<20 then entities,coin={},nil end
+        if door and p.X>524 and math.abs(p.Y-160)<18 then
+            return finish(coin and "missed coin" or "win")
+        end
+        if exit and distance(p,vec(280,160))<20 then return finish("win") end
+        local sx,sy=axis(5,4),axis(7,6)
+        if (sx~=0 or sy~=0) and tick-lastShot>=10 then
+            tears[#tears+1]={pos=vec(p.X,p.Y),vx=sx*10,vy=sy*10,age=0}
+            lastShot=tick
+        end
+        for k=#tears,1,-1 do
+            local t=tears[k]
+            local q=t.pos
+            q.X,q.Y,t.age=q.X+t.vx,q.Y+t.vy,t.age+1
+            if blocked(q.X,q.Y) or t.age>26 then
+                table.remove(tears,k)
+            else
+                for _,e in ipairs(entities) do
+                    if e.Type==10 and distance(e.Position,q)<e.Size+5 then
+                        e.HitPoints=e.HitPoints-1
+                        table.remove(tears,k)
+                        break
+                    end
+                end
+            end
+        end
+        for i=#entities,1,-1 do
+            local e=entities[i]
+            local q,v=e.Position,e.Velocity
+            local d=math.max(1,distance(p,q))
+            if e.Type==10 then
+                if e.HitPoints<=0 then
+                    table.remove(entities,i)
+                    foes=foes-1
+                    if foes==0 then
+                        if not boss then return finish("win") end
+                        clear,exit=true,true
+                    end
+                else
+                    if d<10+e.Size then hit() end
+                    local dx,dy=(p.X-q.X)/d,(p.Y-q.Y)/d
+                    if mode=="pursuit" then
+                        v.X,v.Y=dx*2,dy*2
+                        q.X,q.Y=q.X+v.X,q.Y+v.Y
+                    elseif frame%(boss and 19 or 32)==0 then
+                        local b=entity(9,q.X,q.Y,5)
+                        b.Velocity=vec(dx*5,dy*5)
+                        entities[#entities+1]=b
+                    end
+                end
+            elseif e.Type==9 then
+                q.X,q.Y=q.X+v.X,q.Y+v.Y
+                if d<15 then hit() end
+                if d<15 or blocked(q.X,q.Y) then table.remove(entities,i) end
+            end
+        end
+        if hits>=6 then return finish("dead") end
+        if interval>0 and frame%interval==0 then
+            trace[#trace+1]=string.format("%d %s (%d,%d) hp=%d aim=%d,%d",frame,status,
+                math.floor(p.X),math.floor(p.Y),6-hits,sx,sy)
+        end
+    end
+    return finish("timeout")
+end
+return api

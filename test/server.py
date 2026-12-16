@@ -22,6 +22,7 @@ def load_game():
     enums = Path(os.environ.get("ISAAC_ENUMS", DEFAULT_ENUMS))
     lua.execute(enums.read_text(encoding="utf-8-sig"), name="@enums.lua")
     lua.globals().modroot = (ROOT / "cellar_pilot").as_posix()
+    lua.globals().testroot = (ROOT / "test").as_posix()
     return lua.execute((ROOT / "test/simulator.lua").read_text(encoding="utf-8"), name="@simulator.lua")
 
 
@@ -58,6 +59,12 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
 def check_decisions() -> dict[str, Any]:
     """Check which pickup is actually touched under different inventory and room conditions."""
     return dict(load_game().decisions().items())
+
+
+@mcp.tool()
+def check_supplies() -> dict[str, Any]:
+    """Verify item, card, rune and pill choices and the resulting one-frame inputs."""
+    return dict(load_game().supplies().items())
 
 
 @mcp.tool()

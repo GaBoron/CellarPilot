@@ -10,6 +10,7 @@ local function entity(kind,x,y,size)
     local e = {Type=kind,Position=vec(x,y),Velocity=vec(0,0),Size=size,Variant=0}
     function e:IsActiveEnemy() return self.Type == 10 end
     function e:IsVulnerableEnemy() return true end
+    function e:IsBoss() return self.boss==true end
     function e:HasEntityFlags() return false end
     return e
 end
@@ -37,6 +38,7 @@ function game:GetFrameCount() return tick end
 function game:IsPaused() return paused end
 function level:GetCurrentRoomDesc() return {SafeGridIndex=roomId} end
 function level:GetCurses() return 0 end
+function level:GetStage() return 1 end
 function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
 function room:GetGridWidth() return 15 end
 function room:GetGridSize() return 135 end
@@ -74,11 +76,26 @@ local function init()
     function player:HasTrinket() return false end
     function player:HasCollectible() return false end
     player.health=6
+    player.Damage=3.5
+    function player:GetNumBombs() return 2 end
+    function player:CanPickBlackHearts() return true end
+    function player:CanPickSoulHearts() return true end
     function player:GetHearts() return self.health end
     function player:GetSoulHearts() return 0 end
     function player:GetDamageCooldown() return 2*math.max(0,(self.safeUntil or 0)-tick) end
     function player:HasInvincibility() return self.shield == true end
     function player:GetPlayerType() return PlayerType.PLAYER_ISAAC end
+    function player:GetMaxHearts() return 6 end
+    function player:GetCard() return self.card or 0 end
+    function player:GetPill() return self.pill or 0 end
+    function player:GetActiveItem(slot)
+        if slot==ActiveSlot.SLOT_POCKET then return self.pocket or 0 end
+        return slot==0 and self.active or 0
+    end
+    function player:NeedsCharge(slot)
+        if slot==ActiveSlot.SLOT_POCKET then return not self.pocketCharged end
+        return not self.charged
+    end
     cb[C.MC_POST_GAME_STARTED]()
 end
 local function step(key)
@@ -189,6 +206,15 @@ local function pickup(variant,x,y,seed)
     function item:ToPickup() return self end
     function item:IsShopItem() return self.Price~=0 end
     return item
+end
+
+function api.supplies()
+    local function setup(isClear,items)
+        init()
+        clear,entities=isClear,items or {}
+        return player
+    end
+    return dofile(testroot.."/supply_cases.lua")(setup,entity,pickup,step,input,move,room,game)
 end
 
 -- Inspect actual movement through the callback, including collisions with

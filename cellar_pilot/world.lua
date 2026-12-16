@@ -90,20 +90,25 @@ local function link(map)
     end
 end
 
-function World.scan(room, level, player)
+function World.scan(room, level, player, autoUse)
     local flying = player.CanFly
     local map = grid(room,flying)
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
     local state = clear and Strategy.inventory(player,level)
+    if state then state.autoUse,state.pedestals=autoUse,{} end
     for _, e in ipairs(Isaac.GetRoomEntities()) do
         local kind, variant = e.Type, e.Variant
         if kind == Entity.ENTITY_PICKUP then
             local item = e:ToPickup()
+            if state and variant==PickupVariant.PICKUP_COLLECTIBLE and item.SubType>0 then
+                state.pedestals[#state.pedestals+1]=item
+            end
             local rank, label = Strategy.pickup(item,state)
             if rank then
                 local goal = point(e.Position)
                 goal.rank, goal.key = rank, "item"..e.InitSeed
+                goal.variant,goal.sub=variant,item.SubType
                 goal.collect = rank < Strategy.finish
                 goal.protect = Strategy.protect(item)
                 goal.label = label or "Collect"
@@ -127,6 +132,7 @@ function World.scan(room, level, player)
         elseif e:IsActiveEnemy(false) and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
             local b = body(e)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
+            b.kind,b.boss = kind,e:IsBoss()
             b.buffer, b.weight = 47, 0.19
             enemies[#enemies+1], threats[#threats+1] = b, b
         end

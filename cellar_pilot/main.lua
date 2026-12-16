@@ -2,13 +2,16 @@ local mod = RegisterMod("Cellar Pilot", 1)
 local Nav = include("navigation")
 local Combat = include("combat")
 local World = include("world")
+local Supplies = include("supplies")
 local game = Game()
 local enabled, combatOnly, running = false, false, false
 local graph, skipped, goalKey, since, bestDistance, fight
 local held, pressed, owner, chargeFrames
 local status, noticeUntil = "", 0
+local autoUse, request = true, nil
 
 local function release()
+    request = nil
     held, pressed, owner, chargeFrames = {}, {}, nil, 0
 end
 
@@ -39,6 +42,11 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
     end
     for _, g in ipairs(goals) do
         local node = reachable(g)
+        if node and g.variant==PickupVariant.PICKUP_HEART and
+            (g.sub==HeartSubType.HEART_FULL or g.sub==HeartSubType.HEART_HALF
+                or g.sub==HeartSubType.HEART_DOUBLEPACK or g.sub==HeartSubType.HEART_SCARED) then
+            state.redAvailable=true
+        end
         if node and (not best or g.rank < best.rank or (g.rank == best.rank and node.steps < steps)) then
             best, steps = g, node.steps
         end
@@ -51,13 +59,20 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
     return best or route
 end
 
-local function drive(mx,my,sx,sy,player)
+local function drive(mx,my,sx,sy,player,use)
     local nextHeld = {
         [ButtonAction.ACTION_LEFT]=mx<0, [ButtonAction.ACTION_RIGHT]=mx>0,
         [ButtonAction.ACTION_UP]=my<0, [ButtonAction.ACTION_DOWN]=my>0,
         [ButtonAction.ACTION_SHOOTLEFT]=sx<0, [ButtonAction.ACTION_SHOOTRIGHT]=sx>0,
         [ButtonAction.ACTION_SHOOTUP]=sy<0, [ButtonAction.ACTION_SHOOTDOWN]=sy>0
     }
+    request=use
+    if use then
+        nextHeld[use.action]=true
+        local note=use.source.." "..use.id.." / "..use.kind
+        log("Request "..note)
+        fight.note, fight.noteUntil=note,game:GetFrameCount()+35
+    end
     for action, down in pairs(nextHeld) do
         pressed[action] = down and not held[action]
     end
@@ -80,11 +95,20 @@ local function update()
     end
     local frame = game:GetFrameCount()
     local p = World.player(player)
-    local map, enemies, threats, goals, doors, state = World.scan(room,level,player)
+    local map, enemies, threats, goals, doors, state = World.scan(room,level,player,autoUse)
     local seen = Nav.reachable(map,p)
     local goal
     if room:IsClear() then
+        if autoUse then Supplies.prepare(room,state,goals) end
         goal = selectGoal(map,seen,goals,doors,level:GetCurrentRoomDesc().SafeGridIndex,frame,state)
+        if autoUse then
+            state.goal=goal
+            local use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
+            if use or frame<(fight.settle or 0) then
+                status="Use"
+                return drive(0,0,0,0,player,use)
+            end
+        end
         -- Some hazards remain active indefinitely after the doors open.
         -- Avoid them on the way out without treating them as combat targets.
         enemies = {}
@@ -139,13 +163,20 @@ local function update()
     else
         chargeFrames = 0
     end
-    drive(mx,my,sx,sy,player)
+    local use
+    if not state and autoUse then
+        use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
+    end
+    drive(mx,my,sx,sy,player,use)
 end
 
 mod:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, CallbackPriority.EARLY,
     function(_, entity, hook, action)
         if not owner or held[action] == nil or not entity or GetPtrHash(entity) ~= owner
             or game:IsPaused() then return end
+        if request and action==request.action and not Supplies.matches(Isaac.GetPlayer(0),request) then
+            return
+        end
         if hook == InputHook.GET_ACTION_VALUE then return held[action] and 1.0 or 0.0 end
         if hook == InputHook.IS_ACTION_PRESSED then return held[action] end
         if hook == InputHook.IS_ACTION_TRIGGERED then return pressed[action] end
@@ -154,7 +185,7 @@ mod:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, CallbackPriority.EARLY,
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function()
     reset()
     running, enabled = true, false
-    status, noticeUntil = "F8 Auto / F7 Mode", game:GetFrameCount()+120
+    status, noticeUntil = "F8 Auto / F7 Mode / F6 Items", game:GetFrameCount()+120
 end)
 mod:AddCallback(ModCallbacks.MC_POST_GAME_END, stop)
 mod:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, stop)
@@ -174,6 +205,11 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         noticeUntil = game:GetFrameCount()+75
         status = enabled and "On" or "Off"
     end
+    if Input.IsButtonTriggered(Keyboard.KEY_F6, 0) then
+        autoUse=not autoUse
+        release()
+        status,noticeUntil=enabled and "On" or "Off",game:GetFrameCount()+75
+    end
     if enabled then
         local ok, err = pcall(update)
         if not ok then
@@ -187,7 +223,10 @@ end)
 mod:AddCallback(ModCallbacks.MC_POST_RENDER, function()
     if running and (enabled or game:GetFrameCount() < noticeUntil) then
         local mode = combatOnly and "Fight" or "Auto"
-        Isaac.RenderText("Pilot ["..mode.."] "..status, 16, Isaac.GetScreenHeight()-21,
+        local note=enabled and autoUse and game:GetFrameCount()<(fight.noteUntil or 0)
+            and " / "..fight.note or ""
+        mode=mode..(autoUse and "+Items" or "")
+        Isaac.RenderText("Pilot ["..mode.."] "..status..note, 16, Isaac.GetScreenHeight()-21,
             0.65, 0.94, 1, 0.95)
     end
 end)

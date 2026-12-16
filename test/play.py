@@ -19,13 +19,13 @@ async def main():
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
-            assert set(names) == {"simulate", "benchmark", "check_controls", "check_decisions"}
+            assert set(names) == {"simulate", "benchmark", "check_controls", "check_decisions", "check_supplies"}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:
-                tasks = [("check_controls", {}), ("check_decisions", {})]
+                tasks = [("check_controls", {}), ("check_decisions", {}), ("check_supplies", {})]
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
             failures = []
             for name, arguments in tasks:

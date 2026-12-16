@@ -1,6 +1,8 @@
 -- Mechanics and policy are separate: the inventory describes what can be
 -- opened, while the decisions below determine what is worth spending.
 local Strategy = {finish=100}
+local Supplies = include("supplies")
+local Effects = include("effects")
 local Pickup, RoomKind = PickupVariant, RoomType
 
 Strategy.rooms = {
@@ -83,6 +85,8 @@ function Strategy.protect(item)
     local v = item.Variant
     if item.Price ~= 0 or item:IsShopItem() or (item.OptionsPickupIndex or 0) > 0 then return true end
     if v == Pickup.PICKUP_COLLECTIBLE then return item.SubType > 0 end
+    if v == Pickup.PICKUP_TAROTCARD or v == Pickup.PICKUP_PILL then return true end
+    if v == Pickup.PICKUP_LIL_BATTERY then return item.SubType==BatterySubType.BATTERY_GOLDEN end
     if v == Pickup.PICKUP_HEART then return item.SubType == HeartSubType.HEART_BLENDED end
     return item.SubType ~= ChestSubType.CHEST_OPENED and (locks[v] or spikes(v)
         or v == Pickup.PICKUP_MEGACHEST or v == Pickup.PICKUP_HAUNTEDCHEST)
@@ -91,13 +95,25 @@ end
 function Strategy.pickup(item, state)
     if not state or item.Price ~= 0 or item:IsShopItem() then return end
     local player, v, sub = state.player, item.Variant, item.SubType
+    if state.autoUse and not (state.blind and v==Pickup.PICKUP_COLLECTIBLE) then
+        local rank,label=Supplies.pickup(v,sub,player)
+        if rank then return rank,label end
+    end
     if v == Pickup.PICKUP_HEART then
         return heartRank(state,sub)
     elseif v == Pickup.PICKUP_COLLECTIBLE then
         if sub <= 0 or state.blind then return end
+        local C=CollectibleType
+        -- Contact and damage-triggered effects matter during a breakout.
+        if sub==C.COLLECTIBLE_DEAD_CAT and player:GetMaxHearts()>2 then return end
+        if sub==C.COLLECTIBLE_CURSED_EYE and not player:HasCollectible(C.COLLECTIBLE_BLACK_CANDLE) then
+            return
+        end
+        if sub==C.COLLECTIBLE_CURSE_OF_THE_TOWER and not player:HasCollectible(C.COLLECTIBLE_PYROMANIAC)
+            and not player:HasCollectible(C.COLLECTIBLE_HOST_HAT) then return end
         local config = Isaac.GetItemConfig():GetCollectible(sub)
         if config and config.Type ~= ItemType.ITEM_ACTIVE then
-            return 14-(config.Quality or 0), "Passive"
+            return 14-(config.Quality or 0)-Effects.passiveValue(sub,player), "Passive"
         end
     elseif v == Pickup.PICKUP_KEY then
         if sub == KeySubType.KEY_GOLDEN then

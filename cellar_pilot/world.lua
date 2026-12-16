@@ -17,6 +17,13 @@ function World.player(player)
     p.speed = math.max(2.5, player.MoveSpeed*5.5)
     p.shot = math.max(5,player.ShotSpeed*10)
     p.range = math.max(85,math.min(175,player.TearRange*0.68))
+    -- GetDamageCooldown reports render frames, twice the logic frame rate.
+    p.immune = math.floor(player:GetDamageCooldown()/2)
+    p.shield = player:HasInvincibility() and p.immune==0
+    p.hp = player:GetHearts()+player:GetSoulHearts()
+    local kind = player:GetPlayerType()
+    p.canTrade = p.hp>2 and kind~=PlayerType.PLAYER_THELOST and kind~=PlayerType.PLAYER_THELOST_B
+        and kind~=PlayerType.PLAYER_KEEPER and kind~=PlayerType.PLAYER_KEEPER_B
     return p
 end
 

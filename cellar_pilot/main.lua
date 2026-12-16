@@ -127,7 +127,8 @@ local function update()
     else
         status = "Combat"
     end
-    local mx,my,sx,sy = Combat.plan(map,seen,p,enemies,threats,goal,fight)
+    local mx,my,sx,sy,escaping = Combat.plan(map,seen,p,enemies,threats,goal,fight)
+    if escaping then status = "Break out" end
     if (sx ~= 0 or sy ~= 0) and (player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
         or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
         or player:HasWeaponType(WeaponType.WEAPON_MONSTROS_LUNGS)) then

@@ -73,8 +73,12 @@ local function init()
     function player:GetTrinketMultiplier() return 0 end
     function player:HasTrinket() return false end
     function player:HasCollectible() return false end
-    function player:GetHearts() return 6 end
+    player.health=6
+    function player:GetHearts() return self.health end
     function player:GetSoulHearts() return 0 end
+    function player:GetDamageCooldown() return 2*math.max(0,(self.safeUntil or 0)-tick) end
+    function player:HasInvincibility() return self.shield == true end
+    function player:GetPlayerType() return PlayerType.PLAYER_ISAAC end
     cb[C.MC_POST_GAME_STARTED]()
 end
 local function step(key)
@@ -141,7 +145,23 @@ function api.check()
     assert(input(A.ACTION_RIGHT)==1)
     cb[C.MC_PRE_GAME_EXIT]()
     assert(input(A.ACTION_RIGHT)==nil)
-    return {controls="pass",charge="pass",handoff="pass"}
+    init()
+    player.health=1
+    player.Position=vec(280,160)
+    for i=1,8 do
+        local angle=i*math.pi/4
+        local e=entity(10,280+math.cos(angle)*41,160+math.sin(angle)*41,15)
+        e.HitPoints=30
+        entities[i]=e
+    end
+    for i=1,18 do
+        step(i==1 and Keyboard.KEY_F8 or nil)
+        assert(not status:find("Break out"),"forced unprotected contact at half a heart")
+    end
+    player.safeUntil=tick+30
+    for _=1,4 do step() end
+    assert(status:find("Break out"),"ignored damage cooldown")
+    return {controls="pass",charge="pass",handoff="pass",fragile="pass"}
 end
 
 local function blocked(x,y)
@@ -310,9 +330,77 @@ local function floorLayout(rotation)
     player.Position=vec(280,160)
 end
 
+-- A durable pack closes around a stationary player. The goal is to break
+-- contact and reach open ground, not to outlast the wave by trading hits.
+local function siege(seed,limit,interval,gap)
+    local corner=seed%2==0
+    local start=corner and vec(33,33) or vec(280,160)
+    player.Position=vec(start.X,start.Y)
+    player.MoveSpeed=math.random(85,130)/100
+    local p=player.Position
+    local trace,hits={},0
+    local rotation=math.random()*math.pi/4
+    local shots={}
+    local function finish(result)
+        return {result=result,hits=hits,frames=tick,x=math.floor(p.X),y=math.floor(p.Y),
+            seed=seed,status=status,foes=#entities},trace
+    end
+    for i=0,(corner and 2 or 7) do
+        if not gap or i~=1 then
+            local angle=i*math.pi/4+(corner and 0 or rotation)
+            local e=entity(10,start.X+math.cos(angle)*41,start.Y+math.sin(angle)*41,15)
+            e.HitPoints=30
+            entities[#entities+1]=e
+        end
+    end
+    for frame=1,math.min(limit,220) do
+        for _,b in ipairs(shots) do entities[#entities+1]=b end
+        step(frame==1 and Keyboard.KEY_F8 or nil)
+        for _=1,#shots do table.remove(entities) end
+        move(player.Size)
+        local nearest=math.huge
+        for _,e in ipairs(entities) do
+            local q=e.Position
+            local d=distance(p,q)
+            nearest=math.min(nearest,d)
+            if d<e.Size+player.Size and player:GetDamageCooldown()==0 then
+                hits=hits+1
+                player.health=player.health-1
+                player.safeUntil=tick+30
+            end
+            -- Alternate pursuers and a stationary ring of shooters.
+            local speed=(gap or seed%4<2) and 0 or 0.85
+            if not gap and speed==0 and frame%24==12 then
+                shots[#shots+1]=entity(EntityType.ENTITY_PROJECTILE,q.X,q.Y,5)
+                shots[#shots].Velocity=vec((p.X-q.X)*4/math.max(d,1),(p.Y-q.Y)*4/math.max(d,1))
+            end
+            e.Velocity=vec((p.X-q.X)*speed/math.max(d,1),(p.Y-q.Y)*speed/math.max(d,1))
+            q.X,q.Y=q.X+e.Velocity.X,q.Y+e.Velocity.Y
+        end
+        for i=#shots,1,-1 do
+            local b=shots[i]
+            local q=b.Position
+            q.X,q.Y=q.X+b.Velocity.X,q.Y+b.Velocity.Y
+            if distance(q,p)<15 and player:GetDamageCooldown()==0 then
+                hits=hits+1
+                player.health,player.safeUntil=player.health-1,tick+30
+            end
+            if blocked(q.X,q.Y) or distance(q,p)<15 then table.remove(shots,i) end
+        end
+        if interval>0 and frame%interval==0 then
+            trace[#trace+1]=string.format("%d %s (%.0f,%.0f) hp=%d clearance=%.0f",
+                frame,status,p.X,p.Y,player.health,nearest-25)
+        end
+        if hits>(gap and 0 or 1) then return finish("excess damage") end
+        if nearest>65 and distance(start,p)>90 then return finish("win") end
+    end
+    return finish("trapped")
+end
+
 function api.run(mode,seed,limit,interval)
     init()
     math.randomseed(seed)
+    if mode=="siege" or mode=="gap" then return siege(seed,limit,interval,mode=="gap") end
     local trace, tears, hits, lastHit, lastShot = {},{},0,-50,-15
     local route = mode=="route" or mode=="maze"
     local boss = mode=="boss"
@@ -347,7 +435,10 @@ function api.run(mode,seed,limit,interval)
             x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId},trace
     end
     local function hit()
-        if tick-lastHit>30 then hits,lastHit=hits+1,tick end
+        if tick-lastHit>30 then
+            hits,lastHit=hits+1,tick
+            player.safeUntil,player.health=tick+30,6-hits
+        end
     end
     local function travel()
         for i=#entities,1,-1 do

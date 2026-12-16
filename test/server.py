@@ -12,7 +12,8 @@ from mcp.server.fastmcp import FastMCP
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
 mcp = FastMCP("Cellar Pilot Lab")
-Scenario = Literal["pursuit", "crossfire", "pillars", "route", "boss", "maze", "strafe", "volley", "floor"]
+Scenario = Literal["pursuit", "crossfire", "pillars", "route", "boss", "maze",
+                   "strafe", "volley", "floor", "siege", "gap"]
 
 
 def load_game():

@@ -1,4 +1,5 @@
 local Nav = include("navigation")
+local Breakout = include("breakout")
 local Combat = {}
 local abs, min, max, sqrt = math.abs, math.min, math.max, math.sqrt
 local moves = {{0,0}, {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-1}}
@@ -103,7 +104,9 @@ local function steer(map, p, dest, target, threats)
             end
             -- Distant near misses are uncertain. Keep imminent impacts
             -- dominant without retreating from every gap in a volley.
-            cost = cost + risk(p,x,y,threats,t) * ((12-t)/10)^3
+            if t>p.immune then
+                cost = cost + risk(p,x,y,threats,t) * ((12-t)/10)^3
+            end
             if t == 2 or t == 4 then
                 cost = cost + sqrt((x-dest.x)^2+(y-dest.y)^2)
                 if ax then
@@ -150,6 +153,7 @@ end
 
 function Combat.plan(map, seen, p, enemies, threats, goal, fight)
     local target = targetFor(map,p,enemies)
+    local escapeX,escapeY = Breakout.move(map,p,enemies,threats,fight)
     local sx, sy = 0, 0
     if target then
         local x, y = lead(p,target)
@@ -158,10 +162,11 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         else
             sy = y > p.y and 1 or -1
         end
+        if escapeX then return escapeX,escapeY,sx,sy,true end
         local pivot = reposition(map,seen,p,target,enemies,fight)
         goal = pivot or firingPosition(map,seen,p,target)
         if pivot then target = nil end
-    end
+    elseif escapeX then return escapeX,escapeY,0,0,true end
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
     local mx, my = steer(map,p,dest,target,threats)
     return mx, my, sx, sy

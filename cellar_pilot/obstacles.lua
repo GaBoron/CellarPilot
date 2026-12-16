@@ -96,7 +96,8 @@ function Obstacles.plan(s,map,seen,goals,doors,p)
         for _,item in ipairs(s.pedestals) do
             local cfg=not s.blind and Isaac.GetItemConfig():GetCollectible(item.SubType)
             local short=item.Price-s.coins
-            if cfg and cfg.Quality>=3 and short>0 and short<=6 and cfg.Type~=ItemType.ITEM_ACTIVE then
+            if cfg and short>0 and short<=6 and cfg.Type~=ItemType.ITEM_ACTIVE
+                and Strategy.buyItem(item.SubType,s,cfg) then
                 for _,e in ipairs(map.bystanders) do
                     if e.Variant==8 then
                         local use=O.bomb(s,s.reserveBombs+1)

@@ -1,6 +1,7 @@
 -- Independent effect components. Health uses half hearts. Hit values are
 -- damage per vulnerable enemy, not estimates of total room damage.
 local Effects = {}
+local Activation=include("activation")
 local C,K,P = CollectibleType,Card,PillEffect
 local guard = {shield=true}
 local charge = {shield=true,contact=true}
@@ -75,6 +76,7 @@ Effects.pills = {
     [P.PILLEFFECT_RANGE_UP]={upgrade="range"}, [P.PILLEFFECT_LUCK_UP]={upgrade="luck"},
     [P.PILLEFFECT_SPEED_UP]=speed, [P.PILLEFFECT_PRETTY_FLY]={upgrade="orbital"}
 }
+Activation.extend(Effects.active,Effects.cards,Effects.pills)
 
 local passive = {
     [C.COLLECTIBLE_INCUBUS]=familiar,[C.COLLECTIBLE_TWISTED_PAIR]=familiar,
@@ -141,6 +143,7 @@ local min,max = math.min,math.max
 -- Convert marginal benefit into comparable priorities. Survival dominates
 -- a hard fight; otherwise avoid spending scarce charges on almost-dead foes.
 function Effects.score(effect,ctx,reusable)
+    if not Activation.allowed(effect,ctx) then return 0 end
     local score,label=0,nil
     local function add(value,why)
         if value>0 then
@@ -149,6 +152,7 @@ function Effects.score(effect,ctx,reusable)
         end
     end
     if effect.execute and ctx.mom and not ctx.satan then return 500,"execute" end
+    Activation.score(effect,ctx,add)
     if effect.coin and (ctx.clear or ctx.coinHeal or ctx.hard) then
         add(ctx.coinHeal and 95 or 18,"coin")
     end
@@ -197,7 +201,8 @@ function Effects.score(effect,ctx,reusable)
         end
     end
     if effect.summon and ctx.targets>0 and (reusable or ctx.hard) then add(24,"summon") end
-    if effect.upgrade and (effect.upgrade~="speed" or ctx.speed<2) then add(30,effect.upgrade) end
+    if effect.upgrade and (effect.upgrade~="speed" or ctx.speed<2)
+        and (effect.upgrade~="shot speed" or ctx.shotSpeed<1.6) then add(30,effect.upgrade) end
     if ctx.clear then
         if effect.reroll and ctx.reroll then add(70,"reroll") end
         if effect.supplies or (effect.dropSoul and ctx.canSoul)
@@ -207,7 +212,7 @@ function Effects.score(effect,ctx,reusable)
     -- Break ties in favor of rechargeable effects. Preserve a multi-purpose
     -- heal for combined value when another source already clears the room.
     if score>0 and reusable then score=score+10 end
-    if effect.reveal and ctx.missing==0 and not ctx.danger then score=score-15 end
+    if effect.reveal and effect.red and ctx.missing==0 and not ctx.danger then score=score-15 end
     return score,label
 end
 

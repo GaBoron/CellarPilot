@@ -2,7 +2,7 @@
 -- opened, while the decisions below determine what is worth spending.
 local Strategy = {finish=100}
 local Supplies = include("supplies")
-local Effects = include("effects")
+local Valuation = include("valuation")
 local Routes = include("routes")
 local Trinkets=include("trinkets")
 local Pickup, RoomKind = PickupVariant, RoomType
@@ -147,6 +147,14 @@ function Strategy.protect(item)
         or v == Pickup.PICKUP_MEGACHEST or v == Pickup.PICKUP_HAUNTEDCHEST)
 end
 
+function Strategy.buyItem(id,state,cfg)
+    if not cfg or state.blind or state.lowGate or state.role.full or state.role.craft
+        or id==CollectibleType.COLLECTIBLE_DEAD_CAT then return false end
+    if cfg.Type==ItemType.ITEM_ACTIVE and not Valuation.equip(id,state,cfg) then return false end
+    local value=Valuation.value(id,state,cfg)
+    return value>=3,value
+end
+
 function Strategy.pickup(item, state)
     if not state then return end
     local player, v, sub = state.player, item.Variant, item.SubType
@@ -158,10 +166,14 @@ function Strategy.pickup(item, state)
             if v==Pickup.PICKUP_KEY and state.keys==0 and item.Price<=5 then return 18,"Buy key" end
             if v==Pickup.PICKUP_BOMB and state.bombs<=state.reserveBombs and item.Price<=5 then return 19,"Buy bomb" end
             if v==Pickup.PICKUP_GRAB_BAG and item.Price<=5 and state.coins-item.Price>=15 then return 34,"Buy sack" end
-            if v==Pickup.PICKUP_COLLECTIBLE and not role.full and not role.craft then
+            if v==Pickup.PICKUP_COLLECTIBLE and sub>0 then
                 local cfg=Isaac.GetItemConfig():GetCollectible(sub)
-                if cfg and cfg.Type~=ItemType.ITEM_ACTIVE and cfg.Quality+Effects.passiveValue(sub,state,cfg)>=3
-                    and sub~=CollectibleType.COLLECTIBLE_DEAD_CAT then return 16,"Buy item" end
+                local buy,value=Strategy.buyItem(sub,state,cfg)
+                if buy then return 19-value,"Buy item" end
+            end
+            if v==Pickup.PICKUP_TRINKET and item.Price<=5 and state.coins-item.Price>=15 then
+                local rank=Trinkets.pick(sub,state)
+                if rank and rank<=24 then return rank,"Buy trinket" end
             end
         elseif state.room==RoomKind.ROOM_DEVIL and state.route=="Dark" and not role.fragile
             and not role.full and not role.craft and v==Pickup.PICKUP_COLLECTIBLE
@@ -169,8 +181,10 @@ function Strategy.pickup(item, state)
             local cfg=Isaac.GetItemConfig():GetCollectible(sub)
             local cost=-item.Price*2
             if cfg and cfg.Type~=ItemType.ITEM_ACTIVE and cfg.Quality>=3 and role.maxRed>cost
-                and Effects.passiveValue(sub,state,cfg)>=0
-                and role.hp-cost>=5 and sub~=CollectibleType.COLLECTIBLE_DEAD_CAT then return 16,"Deal" end
+                and role.hp-cost>=5 then
+                local buy,value=Strategy.buyItem(sub,state,cfg)
+                if buy then return 18+cost-value,"Deal" end
+            end
         end
         return
     end
@@ -178,10 +192,16 @@ function Strategy.pickup(item, state)
         local rank,label=Routes.item(sub,state)
         if label=="Skip photo" then return end
         if rank and not state.blind then return rank,label end
-        if role.full then return end
-        if role.craft and sub>0 and not state.blind then return 18,"Break down" end
+        if sub<=0 or state.blind or role.full or state.lowGate then return end
+        if role.craft then return 18,"Break down" end
+        local cfg=Isaac.GetItemConfig():GetCollectible(sub)
+        if not cfg then return end
+        if cfg.Type==ItemType.ITEM_ACTIVE then return Valuation.equip(sub,state,cfg) end
+        local value=Valuation.value(sub,state,cfg)
+        if value>=0 then return 14-value,"Passive" end
+        return
     end
-    if state.autoUse and not (state.blind and v==Pickup.PICKUP_COLLECTIBLE) then
+    if state.autoUse then
         if v==Pickup.PICKUP_TRINKET then return Trinkets.pick(sub,state) end
         local rank,label=Supplies.pickup(v,sub,player,state)
         if rank then return rank,label end
@@ -195,20 +215,6 @@ function Strategy.pickup(item, state)
         if role.soulCharge and (sub==HeartSubType.HEART_SOUL or sub==HeartSubType.HEART_BLACK
             or sub==HeartSubType.HEART_HALF_SOUL) then return 23,"Soul charge" end
         return heartRank(state,sub)
-    elseif v == Pickup.PICKUP_COLLECTIBLE then
-        if sub <= 0 or state.blind then return end
-        local C=CollectibleType
-        -- Contact and damage-triggered effects matter during a breakout.
-        if sub==C.COLLECTIBLE_DEAD_CAT and player:GetMaxHearts()>2 then return end
-        if sub==C.COLLECTIBLE_CURSED_EYE and not player:HasCollectible(C.COLLECTIBLE_BLACK_CANDLE) then
-            return
-        end
-        if sub==C.COLLECTIBLE_CURSE_OF_THE_TOWER and not player:HasCollectible(C.COLLECTIBLE_PYROMANIAC)
-            and not player:HasCollectible(C.COLLECTIBLE_HOST_HAT) then return end
-        local config = Isaac.GetItemConfig():GetCollectible(sub)
-        if config and config.Type ~= ItemType.ITEM_ACTIVE then
-            return 14-(config.Quality or 0)-Effects.passiveValue(sub,state,config), "Passive"
-        end
     elseif v==Pickup.PICKUP_GRAB_BAG then
         if sub==SackSubType.SACK_BLACK then return 17,"Black sack" end
         return 19,"Sack"

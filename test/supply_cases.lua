@@ -31,7 +31,7 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p.active,p.charged,p.card,p.health=C.COLLECTIBLE_BOOK_OF_SHADOWS,true,K.CARD_CHARIOT,1
     start(nil)
     local uses=0
-    for i=1,36 do
+    for i=1,52 do
         step()
         if action() then
             assert(action()==item,"spent a card despite charged shield")
@@ -76,6 +76,78 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p=setup(false,{foe(320,160)})
     p.active,p.charged=C.COLLECTIBLE_BOOK_OF_BELIAL,true
     start(nil)
+
+    -- Generated profiles must reach input, respect range and use the
+    -- shot axis already lined up by the combat planner.
+    p=setup(false,{boss})
+    p.active,p.charged=C.COLLECTIBLE_BEAN,true
+    start(nil)
+    local near=foe(145,160)
+    near.boss=true
+    p=setup(false,{near})
+    p.active,p.charged=C.COLLECTIBLE_BEAN,true
+    start(item)
+    p=setup(false,{near})
+    p.active,p.charged=C.COLLECTIBLE_SHOOP_DA_WHOOP,true
+    function p:GetFireDirection() return self.direction end
+    p.direction=Direction.DOWN
+    start(nil)
+    p.direction=Direction.RIGHT
+    step()
+    assert(action()==item,"missed lined-up active")
+    p=setup(false,{near})
+    p.active,p.charged=C.COLLECTIBLE_MAGIC_FINGERS,true
+    function p:GetNumCoins() return self.cash end
+    p.cash=15
+    start(nil)
+    p.cash=16
+    step()
+    assert(action()==item,"ignored surplus coin")
+    for _=1,75 do step() assert(not action(),"repeated paid input") end
+
+    -- A request can be ignored by the engine. Retry only after actual
+    -- replenishment. Partial-charge items must match their intended tier.
+    p=setup(true)
+    p.active,p.charged=C.COLLECTIBLE_MOMS_BOTTLE_OF_PILLS,true
+    start(item)
+    for _=1,100 do step() assert(not action(),"stuck requesting supplies") end
+    p.charged=false
+    step()
+    p.charged=true
+    step()
+    assert(action()==item,"failed to rearm after charge cycle")
+    p=setup(true)
+    p.active,p.energy=C.COLLECTIBLE_EVERYTHING_JAR,2
+    function p:GetActiveCharge() return self.energy end
+    start(nil)
+    p.energy=4
+    step()
+    assert(action()==item,"missing key tier")
+    p.energy=12
+    assert(not action(),"spent unintended jar tier")
+    p=setup(false,{near})
+    p.active,p.energy=C.COLLECTIBLE_LARYNX,1
+    function p:GetActiveCharge() return self.energy end
+    start(nil)
+    p.energy=6
+    step()
+    assert(action()==item,"missed shout threshold")
+    p=setup(true)
+    p.active,p.charged,p.trinket=C.COLLECTIBLE_SMELTER,true,TrinketType.TRINKET_STRANGE_KEY
+    start(nil)
+    p.trinket=TrinketType.TRINKET_CURVED_HORN
+    step()
+    assert(action()==item,"did not smelt permanent bonus")
+    p=setup(true)
+    p.active,p.charged=C.COLLECTIBLE_R_KEY,true
+    start(nil)
+    p=setup(false,{boss})
+    p.active,p.charged=C.COLLECTIBLE_PLAN_C,true
+    start(nil)
+    p=setup(false,{boss})
+    p.active,p.charged,p.card=C.COLLECTIBLE_BOOK_OF_BELIAL,true,K.CARD_DEVIL
+    function p:HasTrinket(id) return id==TrinketType.TRINKET_BROKEN_REMOTE end
+    start(consumable)
 
     -- Same inventory, different effective damage. Spider Butt clears the
     -- weak wave. Against tougher targets Death actually removes the pack.
@@ -181,6 +253,19 @@ return function(setup,entity,pickup,step,input,move,room,game)
     assert(action()==item)
     p.card=K.CARD_TOWER
     assert(action()==nil,"copied a different card")
+    p=setup(true)
+    p.active,p.charged,p.card=C.COLLECTIBLE_BLANK_CARD,true,K.CARD_SOUL_LILITH
+    start(consumable)
+    p=setup(true)
+    p.active,p.charged,p.card=C.COLLECTIBLE_CLEAR_RUNE,true,K.CARD_SOUL_LILITH
+    start(item)
+    p=setup(true)
+    p.pill,p.active,p.charged=PillColor.PILL_BLUE_BLUE,C.COLLECTIBLE_PLACEBO,true
+    pool.effect=PillEffect.PILLEFFECT_BOMBS_ARE_KEYS
+    start(nil)
+    function p:GetNumBombs() return 5 end
+    step()
+    assert(action()==item,"did not trade surplus bombs for keys")
 
     local quality=1
     function Isaac.GetItemConfig()
@@ -194,6 +279,16 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p=setup(true,{pedestal})
     p.active,p.charged=C.COLLECTIBLE_D6,true
     start(item)
+    p=setup(true,{pedestal})
+    p.card=K.RUNE_PERTHRO
+    start(consumable)
+    p=setup(true)
+    p.active,p.charged=C.COLLECTIBLE_MYSTERY_GIFT,true
+    start(nil)
+    function room:GetType() return RoomType.ROOM_SECRET end
+    step()
+    assert(action()==item,"missed item pool opportunity")
+    function room:GetType() return RoomType.ROOM_TREASURE end
     local battery=pickup(PickupVariant.PICKUP_LIL_BATTERY,440,160,8)
     local loot={pedestal,battery}
     p=setup(true,loot)
@@ -248,5 +343,5 @@ return function(setup,entity,pickup,step,input,move,room,game)
     step(Keyboard.KEY_F6)
     assert(action()==consumable)
     return {shield="pass",combat="pass",healing="pass",pills="pass",copy="pass",
-        reroll="pass",effects="pass"}
+        reroll="pass",effects="pass",generated="pass",timing="pass",rearm="pass"}
 end

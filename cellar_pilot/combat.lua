@@ -24,6 +24,7 @@ local function firingLane(map, seen, p, e, previous)
         local failed=previous and previous.failed==step
         for n=1,math.ceil(p.reach/40) do
             local i=center+step*n
+            if horizontal and math.floor(i/map.width)~=math.floor(center/map.width) then break end
             if map.solid[i]==nil or (map.solid[i] and not p.beam) then break end
             local node=seen[i]
             if node then
@@ -36,6 +37,7 @@ local function firingLane(map, seen, p, e, previous)
                 -- Try a different side first. With only one opening, move
                 -- closer in case the effective range was overestimated.
                 local cost=failed and 1000+d or effort
+                if e.host then cost=cost+abs(d-min(120,p.reach))*1.4 end
                 if (e.nest or d>=p.size+e.size+6) and d<=p.reach and abs(offset-adjust)<e.size+2 and cost<score then
                     best={x=c.x+(horizontal and 0 or adjust),y=c.y+(horizontal and adjust or 0),
                         direction=step,steps=node.steps,effort=effort}
@@ -59,10 +61,11 @@ local function trackLane(fight, target, lane)
         progress.direction,progress.hp=lane.direction,target.hp
         progress.stalled=0
     end
-    if lane.steps>0 then return end
+    if lane.steps>0 and not target.host then return end
     progress.stalled=progress.stalled+1
     if progress.stalled>=90 then
         progress.failed,progress.stalled=lane.direction,0
+        if target.host then progress.cooldown=75 end
     end
 end
 
@@ -79,10 +82,15 @@ local function targetFor(map, seen, p, enemies, fight)
             local cover=map.solid[i-1] or map.solid[i+1] or map.solid[i-map.width] or map.solid[i+map.width]
             if e.fixed or (cover and abs(e.vx)+abs(e.vy)<0.5 and not p.beam) then
                 fight.lanes=fight.lanes or {}
-                local position=firingLane(map,seen,p,e,fight.lanes[e.id])
+                local previous=fight.lanes[e.id]
+                local position=firingLane(map,seen,p,e,previous)
                 if position then
                     -- Commit to the source unless another enemy is close.
                     if e.fixed then cost=(e.vulnerable and 90 or 300)+min(35,position.effort*0.25) end
+                    if previous and previous.cooldown and previous.cooldown>0 then
+                        previous.cooldown=previous.cooldown-1
+                        if not e.vulnerable then cost=cost+100 end
+                    end
                     shot=position
                 else
                     cost=cost+300
@@ -277,12 +285,16 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         else
             sy = y > p.y and 1 or -1
         end
-        if not target.vulnerable then sx,sy=0,0 end
+        -- Hold a charge through the closed phase and fire on the opening.
+        if not target.vulnerable then
+            if not p.charge then sx,sy=0,0
+            elseif target.host then sx,sy=-sx,-sy end
+        end
         if escapeX then return escapeX,escapeY,sx,sy,true,primary end
         if lane then
             -- Do not let the preferred standoff distance pull us back out
             -- of a short opening. Steering still dodges incoming threats.
-            if target.vulnerable then trackLane(fight,target,lane) end
+            if target.vulnerable or target.host then trackLane(fight,target,lane) end
             goal,target=lane,nil
         else
             local pivot = reposition(map,seen,p,target,enemies,fight)

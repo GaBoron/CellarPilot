@@ -240,7 +240,8 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             enemies[#enemies+1]=b
             -- A nest spawns threats but does no contact damage itself.
             b.nest=kind==Entity.ENTITY_NEST
-            b.fixed=b.nest or kind==Entity.ENTITY_MUSHROOM
+            b.host=kind==Entity.ENTITY_HOST
+            b.fixed=b.nest or kind==Entity.ENTITY_MUSHROOM or b.host
             b.id=e.InitSeed or GetPtrHash(e)
             if kind==Entity.ENTITY_MUSHROOM then b.buffer=6 end
             if not b.nest then threats[#threats+1]=b end

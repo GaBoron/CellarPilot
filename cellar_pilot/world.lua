@@ -38,16 +38,17 @@ end
 
 function World.player(player)
     local p = body(player)
-    p.speed = math.max(2.5, player.MoveSpeed*5.5)
+    p.speed = math.max(2, player.MoveSpeed*4.2)
     p.shot = math.max(5,player.ShotSpeed*10)
     p.range = math.max(85,math.min(175,player.TearRange*0.68))
     p.reach = player.TearRange
     p.player=player
     p.normal=player:HasWeaponType(WeaponType.WEAPON_TEARS)
-    -- GetDamageCooldown reports render frames, twice the logic frame rate.
-    p.immune = math.floor(player:GetDamageCooldown()/2)
+    p.immune = player:GetDamageCooldown()
     p.shield = player:HasInvincibility() and p.immune==0
     p.role=Character.read(player)
+    p.spectral=p.role.lost or (player.TearFlags and
+        (player.TearFlags & TearFlags.TEAR_SPECTRAL)==TearFlags.TEAR_SPECTRAL)
     p.hp,p.canTrade=p.role.hp,p.role.canTrade
     if p.role.id==PlayerType.PLAYER_THEFORGOTTEN then p.range,p.reach=70,85 end
     Charge.profile(p,player)
@@ -70,7 +71,7 @@ local function grid(room, flying,state,goals)
     local origin = room:GetGridPosition(0)
     local width = room:GetGridWidth()
     local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={},
-        blocks={},bystanders={},spikes={},blasts={}}
+        walls={},blocks={},bystanders={},spikes={},blasts={},tnt={}}
     for i=0,room:GetGridSize()-1 do
         local pos = room:GetGridPosition(i)
         local collision = room:GetGridCollision(i)
@@ -79,6 +80,10 @@ local function grid(room, flying,state,goals)
         local spikes = kind == Grid.GRID_SPIKES or kind == Grid.GRID_SPIKES_ONOFF
         if kind==Grid.GRID_SPIKES then map.spikes[i]=true end
         local wall = collision >= Collision.COLLISION_WALL
+        map.walls[i]=wall
+        if kind==Grid.GRID_TNT and collision>=Collision.COLLISION_OBJECT then
+            map.tnt[#map.tnt+1]=point(pos)
+        end
         local mushroom=kind==Grid.GRID_ROCK_ALT and entity.State~=2
         map.solid[i] = collision >= Collision.COLLISION_OBJECT or mushroom
         if not wall and kind ~= Grid.GRID_DOOR and room:IsPositionInRoom(pos, 8)
@@ -88,7 +93,7 @@ local function grid(room, flying,state,goals)
                 addExit(map,state,pos,entity:GetVariant()==1 and "Void" or "Descend","exit"..i)
             end
         end
-        if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 then
+        if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 and entity.State==0 then
             map.plates[i]=map.cells[i]
         elseif kind and state then
             Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant())
@@ -158,7 +163,7 @@ local function link(map,diagonal)
 end
 
 function World.scan(room, level, player, autoUse, p, route, progress)
-    local flying = player.CanFly
+    local flying = p.flying or player.CanFly
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
     local state = clear and Strategy.inventory(player,level,p.role)
@@ -171,6 +176,8 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         if state.room==RoomKind.ROOM_BOSS then progress.floor.bossCleared=true end
     end
     local map = grid(room,flying,state,goals)
+    map.spectral=p.spectral
+    map.cover=p.spectral and map.walls or map.solid
     for _, e in ipairs(entities) do
         local kind, variant = e.Type, e.Variant
         if kind==Entity.ENTITY_EFFECT and variant==EffectVariant.HEAVEN_LIGHT_DOOR then
@@ -195,6 +202,16 @@ function World.scan(room, level, player, autoUse, p, route, progress)
                 or ((p.role.preserve or (state and state.lowGate)) and variant==PickupVariant.PICKUP_HEART) then
                 map.cells[Nav.index(map,e.Position.X,e.Position.Y)] = nil
             end
+        elseif kind==Entity.ENTITY_WALL_HUGGER or kind==Entity.ENTITY_POKY then
+            if (e.CollisionDamage or 1)>0 and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
+                local b=body(e)
+                b.buffer,b.weight=18,0.9
+                threats[#threats+1]=b
+                if kind==Entity.ENTITY_WALL_HUGGER then map.patrol=true end
+            end
+        elseif kind==Entity.ENTITY_MOVABLE_TNT then
+            map.tnt[#map.tnt+1]=point(e.Position)
+            map.cells[Nav.index(map,e.Position.X,e.Position.Y)]=nil
         elseif kind==Entity.ENTITY_SLOT then
             map.bystanders[#map.bystanders+1]=e
             Opportunities.machine(state,map,goals,e)
@@ -241,10 +258,29 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             -- A nest spawns threats but does no contact damage itself.
             b.nest=kind==Entity.ENTITY_NEST
             b.host=kind==Entity.ENTITY_HOST
+            if b.host and e.GetSprite then
+                local sprite=e:GetSprite()
+                if sprite:GetAnimation()=="Shoot" then b.windup=sprite:GetFrame() end
+            end
             b.fixed=b.nest or kind==Entity.ENTITY_MUSHROOM or b.host
             b.id=e.InitSeed or GetPtrHash(e)
             if kind==Entity.ENTITY_MUSHROOM then b.buffer=6 end
-            if not b.nest then threats[#threats+1]=b end
+            if not b.nest and (not b.host or b.vulnerable or b.variant~=0)
+                and not (kind==Entity.ENTITY_GEMINI and variant==20) then
+                threats[#threats+1]=b
+            end
+        end
+    end
+    if #map.tnt>0 and not p.shield and p.immune<12
+        and not player:HasCollectible(CollectibleType.COLLECTIBLE_HOST_HAT)
+        and not player:HasCollectible(CollectibleType.COLLECTIBLE_PYROMANIAC) then
+        for _,barrel in ipairs(map.tnt) do
+            if (p.x-barrel.x)^2+(p.y-barrel.y)^2<118^2 then
+                p.barrels=map.tnt
+                if not clear then
+                    threats[#threats+1]={x=barrel.x,y=barrel.y,vx=0,vy=0,size=18,buffer=82,weight=0.04}
+                end
+            end
         end
     end
     Routes.observe(progress,room,level,enemies)

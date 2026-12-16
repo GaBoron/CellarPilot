@@ -204,6 +204,16 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     expect("Manual travel",K.KEY_F8)
     p.keys=2
     expect("Alt")
+    -- Simulate a solid entity below the collision grid. Continuing to
+    -- press right or ignoring the only exit for 300 ticks both fail.
+    start()
+    gate(2,85,R.ROOM_BOSS,true)
+    run(205,function(_,x,y)
+        if x>173 and x<207 and math.abs(y-160)<24 then
+            p.Position.X,p.Velocity.X=173,0
+        end
+        return x>524
+    end)
     start()
     kind=R.ROOM_BOSS
     grid[67]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}

@@ -7,6 +7,7 @@ local Routes = include("routes")
 local Opportunities=include("opportunities")
 local Obstacles=include("obstacles")
 local Charge=include("charge")
+local Forgotten=include("forgotten")
 local routeIndex,progress=1,{}
 local game = Game()
 local enabled, combatOnly, running = false, false, false
@@ -101,19 +102,39 @@ end
 local function update()
     if not enabled or game:IsPaused() then return release() end
     local player = Isaac.GetPlayer(0)
+    local count=game:GetNumPlayers()
+    local role=player:GetPlayerType()
+    local soul
     twin=nil
-    if game:GetNumPlayers()==2 and player:GetPlayerType()==PlayerType.PLAYER_JACOB then
+    if role==PlayerType.PLAYER_THEFORGOTTEN_B or role==PlayerType.PLAYER_THESOUL_B then
+        player,soul=Forgotten.pair(player,count)
+        if not progress.loggedPair and (soul or count~=1) then
+            local info="Forgotten first:"..role.." count:"..count
+            if soul then
+                local a,b=player.Position,soul.Position
+                info=info.." 35:"..player.ControllerIndex.."/"..tostring(player.ControlsEnabled)
+                    .." 40:"..soul.ControllerIndex.."/"..tostring(soul.ControlsEnabled)
+                    .." distance:"..math.floor(math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2))
+            end
+            log(info)
+            progress.loggedPair=true
+        end
+        -- The twin can appear a tick later than the first entity.
+        if count==1 and not soul then return release() end
+        if soul then twin=GetPtrHash(soul) end
+    elseif count==2 and role==PlayerType.PLAYER_JACOB then
         local other=Isaac.GetPlayer(1)
         if other:GetPlayerType()==PlayerType.PLAYER_ESAU and other.ControllerIndex==player.ControllerIndex then
             twin=GetPtrHash(other)
         end
     end
-    if game:GetNumPlayers() ~= 1 and not twin then
+    if not player or (count~=1 and not twin) then
         enabled = false
         status, noticeUntil = "Solo only", game:GetFrameCount()+90
         return release()
     end
-    if player:IsDead() or not player.ControlsEnabled then return release() end
+    local mover=soul or player
+    if player:IsDead() or (soul and soul:IsDead()) or not mover.ControlsEnabled then return release() end
     local room, level = game:GetRoom(), game:GetLevel()
     if combatOnly and room:IsClear() then
         status = "Manual travel"
@@ -121,12 +142,23 @@ local function update()
     end
     local frame = game:GetFrameCount()
     local p = World.player(player)
-    local map, enemies, threats, goals, doors, state = World.scan(room,level,player,autoUse,p,
+    if soul then Forgotten.profile(p,soul,fight,frame) end
+    -- Bomb placement is relative to the skeleton, not the moving soul.
+    local items=autoUse and not p.detached
+    local map, enemies, threats, goals, doors, state = World.scan(room,level,player,items,p,
         Routes.names[routeIndex],progress)
     local seen = Nav.reachable(map,p)
+    if p.detached then
+        local bone,sx,sy=Forgotten.recover(map,seen,p,enemies,frame,fight,room:IsClear())
+        if bone then
+            status="Recover skeleton"
+            local mx,my=Combat.plan(map,seen,p,{},threats,bone,fight)
+            return drive(mx,my,sx,sy,player)
+        end
+    end
     local goal
     if room:IsClear() then
-        if autoUse then
+        if items then
             Obstacles.plan(state,map,seen,goals,doors,p)
             Supplies.prepare(room,state,goals)
         end
@@ -134,7 +166,7 @@ local function update()
         if #map.blasts>0 then
             goal={x=p.x,y=p.y,key="impact",label="Dodge impact",collect=true}
         end
-        if autoUse and #map.blasts==0 then
+        if items and #map.blasts==0 then
             local action,failed
             local planned=goal
             goal,action,failed=Opportunities.act(state,p,goal,map,goals,fight,frame)
@@ -176,8 +208,15 @@ local function update()
                 goalKey, bestDistance, since = goal.key, distance, frame
             elseif frame-since > 100 then
                 log("No progress on "..goal.key)
-                skipped[goal.key], goalKey = frame+300, nil
+                -- Give optional rewards a bounded budget even if the room
+                -- contains enough of them for earlier retries to expire.
+                local travel=goal.id or not goal.collect
+                skipped[goal.key],goalKey=travel and frame+20 or math.huge,nil
                 return release()
+            end
+            if not goal.sx and goal~=fight.retreat then
+                seen=Nav.bypass(map,seen,p,goal,fight,frame,frame-since>=36)
+                node=seen[Nav.index(map,goal.x,goal.y)]
             end
             status = goal.label
             local crossX,crossY=Nav.cross(map,node,p,fight)
@@ -203,14 +242,8 @@ local function update()
     else
         status = "Combat"
         if not combatOnly and #enemies==0 then
-            fight.plates=fight.plates or {}
-            for i,c in pairs(map.plates) do
-                if (p.x-c.x)^2+(p.y-c.y)^2<10^2 then fight.plates[i]=frame+120 end
-                if seen[i] and frame>=(fight.plates[i] or 0) then
-                    goal,status=c,"Switch"
-                    break
-                end
-            end
+            goal=Nav.plate(map,seen,p,fight,frame)
+            if goal then status="Switch" end
         end
     end
     local mx,my,sx,sy,escaping,target = Combat.plan(map,seen,p,enemies,threats,goal,fight)
@@ -218,10 +251,15 @@ local function update()
         sx,sy=goal.sx,goal.sy
     end
     if escaping then status = "Break out" end
-    sx,sy,charging=Charge.input(p,charging,sx,sy,target,room:IsClear())
+    if soul then
+        sx,sy=Forgotten.throw(p,target,sx,sy,fight,frame)
+        charging=nil
+    else
+        sx,sy,charging=Charge.input(p,charging,sx,sy,target,room:IsClear())
+    end
     if charging and not escaping then status=charging.kind..(charging.release>0 and " fire" or " charge") end
     local use
-    if not state and autoUse then
+    if not state and items then
         use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
     end
     drive(mx,my,sx,sy,player,use)
@@ -232,8 +270,9 @@ mod:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, CallbackPriority.EARLY,
         if not owner or held[action] == nil or not entity or game:IsPaused() then return end
         local who=GetPtrHash(entity)
         if who~=owner and (who~=twin or (request and action==request.action)) then return end
-        if request and action==request.action and not Supplies.matches(Isaac.GetPlayer(0),request) then
-            return
+        if request and action==request.action then
+            local actor=entity.ToPlayer and entity:ToPlayer() or entity
+            if not Supplies.matches(actor,request) then return end
         end
         if hook == InputHook.GET_ACTION_VALUE then return held[action] and 1.0 or 0.0 end
         if hook == InputHook.IS_ACTION_PRESSED then return held[action] end

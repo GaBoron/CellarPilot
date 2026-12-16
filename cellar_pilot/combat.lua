@@ -8,7 +8,7 @@ local moves = {{0,0}, {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-
 local function visible(map, x, y, tx, ty)
     local n = math.ceil(max(abs(tx-x), abs(ty-y))/20)
     for i=1,n-1 do
-        if map.solid[Nav.index(map, x+(tx-x)*i/n, y+(ty-y)*i/n)] then return false end
+        if (map.cover or map.solid)[Nav.index(map, x+(tx-x)*i/n, y+(ty-y)*i/n)] then return false end
     end
     return true
 end
@@ -25,7 +25,7 @@ local function firingLane(map, seen, p, e, previous)
         for n=1,math.ceil(p.reach/40) do
             local i=center+step*n
             if horizontal and math.floor(i/map.width)~=math.floor(center/map.width) then break end
-            if map.solid[i]==nil or (map.solid[i] and not p.beam) then break end
+            if map.solid[i]==nil or ((map.cover or map.solid)[i] and (not p.beam or e.host)) then break end
             local node=seen[i]
             if node then
                 local c=node.cell
@@ -37,7 +37,10 @@ local function firingLane(map, seen, p, e, previous)
                 -- Try a different side first. With only one opening, move
                 -- closer in case the effective range was overestimated.
                 local cost=failed and 1000+d or effort
-                if e.host then cost=cost+abs(d-min(120,p.reach))*1.4 end
+                if e.host then
+                    local stand=p.charge=="Azazel" and 85 or min(135,p.reach)
+                    cost=cost+abs(d-stand)*1.4
+                end
                 if (e.nest or d>=p.size+e.size+6) and d<=p.reach and abs(offset-adjust)<e.size+2 and cost<score then
                     best={x=c.x+(horizontal and 0 or adjust),y=c.y+(horizontal and adjust or 0),
                         direction=step,steps=node.steps,effort=effort}
@@ -61,9 +64,9 @@ local function trackLane(fight, target, lane)
         progress.direction,progress.hp=lane.direction,target.hp
         progress.stalled=0
     end
-    if lane.steps>0 and not target.host then return end
+    if lane.steps>1 and not target.host then return end
     progress.stalled=progress.stalled+1
-    if progress.stalled>=90 then
+    if progress.stalled>=(target.host and 150 or 90) then
         progress.failed,progress.stalled=lane.direction,0
         if target.host then progress.cooldown=75 end
     end
@@ -80,16 +83,23 @@ local function targetFor(map, seen, p, enemies, fight)
             local shot
             local i=Nav.index(map,e.x,e.y)
             local cover=map.solid[i-1] or map.solid[i+1] or map.solid[i-map.width] or map.solid[i+map.width]
-            if e.fixed or (cover and abs(e.vx)+abs(e.vy)<0.5 and not p.beam) then
+            if e.fixed or (cover and abs(e.vx)+abs(e.vy)<0.5 and not p.beam and not p.spectral) then
                 fight.lanes=fight.lanes or {}
                 local previous=fight.lanes[e.id]
                 local position=firingLane(map,seen,p,e,previous)
                 if position then
                     -- Commit to the source unless another enemy is close.
-                    if e.fixed then cost=(e.vulnerable and 90 or 300)+min(35,position.effort*0.25) end
+                    if e.fixed then cost=(e.vulnerable and 55 or 300)+min(35,position.effort*0.25) end
+                    if e.host then
+                        -- Keep the opening we can hit instead of switching
+                        -- to a raised head on the far side of the room.
+                        cost=85+position.effort+min(dx,dy)*0.6
+                        if e.vulnerable then cost=cost-48 end
+                        if fight.focus==e.id then cost=cost-25 end
+                    end
                     if previous and previous.cooldown and previous.cooldown>0 then
                         previous.cooldown=previous.cooldown-1
-                        if not e.vulnerable then cost=cost+100 end
+                        if not e.vulnerable then cost=cost+260 end
                     end
                     shot=position
                 else
@@ -98,7 +108,7 @@ local function targetFor(map, seen, p, enemies, fight)
             end
             -- A fixed spawner already has a lane commitment. Never let
             -- lock-on bias override the spiders blocking that lane.
-            if e.id==fight.focus and not e.fixed and cost>65 then cost=cost-28 end
+            if e.id==fight.focus and not e.fixed and cost>65 then cost=cost-20 end
             if cost < score then best, score, lane = e, cost, shot end
         end
     end
@@ -202,10 +212,10 @@ local function steer(map, p, dest, target, threats)
         for t=2,(p.incoming and 12 or 10),2 do
             if i>#moves and t>4 then tx,ty=0,0 end
             local fromX,fromY=x,y
-            -- Integrate two frames of 0.75 drag. Slide along obstacles so a
-            -- blocked move still pays for any bullets that arrive afterwards.
-            local nx, ny = x+vx*1.3125+tx*0.6875, y+vy*1.3125+ty*0.6875
-            vx, vy = vx*0.5625+tx*0.4375, vy*0.5625+ty*0.4375
+            -- Live movement advances position before applying the next
+            -- acceleration. Integrate two updates per collision sample.
+            local nx, ny = x+vx*1.88+tx*0.12, y+vy*1.88+ty*0.12
+            vx, vy = vx*0.7744+tx*0.2256, vy*0.7744+ty*0.2256
             if fits(map,nx,ny,r) then
                 x, y = nx, ny
                 outside = false
@@ -223,7 +233,7 @@ local function steer(map, p, dest, target, threats)
                 cost = cost + risk(p,x,y,threats,t,fromX,fromY)
             end
             if #map.blasts>0 then cost=cost+landingRisk(map,p,x,y,t) end
-            if t == 2 or t == 4 then
+            if t == 2 or t == (p.lookahead or 6) then
                 cost = cost + sqrt((x-dest.x)^2+(y-dest.y)^2)
                 if ax then
                     local dx, dy = abs(x-ax), abs(y-ay)
@@ -267,7 +277,60 @@ local function reposition(map, seen, p, target, enemies, fight)
     return fight.pivot
 end
 
+-- A close Host fires a three-way fan around frame 25. From a standstill
+-- the player cannot clear its width after the tears have already appeared.
+local function sidestep(map,p,enemies,fight)
+    local slide=fight.slide
+    if slide then
+        slide.left=slide.left-1
+        if slide.left>0 and fits(map,p.x+slide.x*16,p.y+slide.y*16,min(p.size,12)) then
+            return {x=p.x+slide.x*80,y=p.y+slide.y*80}
+        end
+        fight.slide=nil
+    end
+    if p.immune>20 then return end
+    local closest,distance=nil,185^2
+    for _,e in ipairs(enemies) do
+        if e.windup and e.windup>=15 and e.windup<=24 then
+            local d=(e.x-p.x)^2+(e.y-p.y)^2
+            if d<distance then closest,distance=e,d end
+        end
+    end
+    if not closest then return end
+    local horizontal=abs(closest.x-p.x)>abs(closest.y-p.y)
+    local dx,dy=horizontal and 0 or 1,horizontal and 1 or 0
+    local best=0
+    for _,sign in ipairs({-1,1}) do
+        local x,y=dx*sign,dy*sign
+        local score=(p.vx*x+p.vy*y)*6
+        for n=1,7 do
+            if not fits(map,p.x+x*n*14,p.y+y*n*14,min(p.size,12)) then break end
+            score=score+14
+        end
+        if score>best and score>30 then
+            best=score
+            fight.slide={x=x,y=y,left=38-closest.windup}
+        end
+    end
+    slide=fight.slide
+    if slide then return {x=p.x+slide.x*80,y=p.y+slide.y*80} end
+end
+
 function Combat.plan(map, seen, p, enemies, threats, goal, fight)
+    -- Spiders can keep the total room HP changing while we circle the
+    -- same nest. Try longer movement commitments if it stays undamaged.
+    for _,e in ipairs(enemies) do
+        if e.nest then
+            fight.nests=fight.nests or {}
+            local nest=fight.nests[e.id]
+            if not nest or nest.hp~=e.hp then
+                nest={hp=e.hp,age=0}
+                fight.nests[e.id]=nest
+            end
+            nest.age=nest.age+1
+            if nest.age%500>=250 then p.lookahead=8 end
+        end
+    end
     if (p.bullets or 0)>=4 then fight.fan=24 end
     if (fight.fan or 0)>0 then
         fight.fan=fight.fan-1
@@ -303,6 +366,8 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         end
     elseif escapeX then return escapeX,escapeY,0,0,true end
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
+    local dodge=#enemies>0 and sidestep(map,p,enemies,fight)
+    if dodge then dest,target=dodge,nil end
     local mx, my = steer(map,p,dest,target,threats)
     sx,sy=Aim.choose(map,p,enemies,primary,mx,my,fight,sx,sy)
     return mx,my,sx,sy,false,primary

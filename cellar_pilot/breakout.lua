@@ -28,9 +28,9 @@ local function evaluate(map,p,threats,lane)
     for t=1,math.ceil(110/p.speed)+3 do
         local mx,my = drive(lane,x,y,vx,vy)
         local speed = p.speed*(mx*my==0 and 1 or 0.7071)
-        vx,vy = 0.75*vx+0.25*mx*speed,0.75*vy+0.25*my*speed
         if not fits(map,x+vx,y+vy,r) then break end
         x,y=x+vx,y+vy
+        vx,vy = 0.88*vx+0.12*mx*speed,0.88*vy+0.12*my*speed
         clearance = 120
         for _,e in ipairs(threats) do
             local dt = e.hp and min(t,10) or t

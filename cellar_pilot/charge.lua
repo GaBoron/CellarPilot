@@ -41,12 +41,30 @@ local function ready(p,held)
 end
 
 function Charge.input(p,state,sx,sy,target,clear)
+    if p.barrels then
+        local dx,dy=sx,sy
+        if state and state.held>0 then dx,dy=state.x,state.y end
+        for _,b in ipairs(p.barrels) do
+            local x,y=b.x-p.x,b.y-p.y
+            if x*x+y*y<118^2 and x*dx+y*dy>0 and abs(x*dy-y*dx)<30 then
+                -- Releasing a held charge would still fire into the barrel.
+                if state and state.held>0 then return state.x,state.y,state end
+                return 0,0,nil
+            end
+        end
+    end
     if not p.charge or (clear and sx==0 and sy==0) then return sx,sy,nil end
     if not state or state.kind~=p.charge then
         state={kind=p.charge,held=0,release=0,x=0,y=0}
     end
     if state.release>0 then
         state.release=state.release-1
+        return 0,0,state
+    end
+    -- Some enemies stay closed under sustained pressure. Give them
+    -- a quiet interval, even when the preceding charge never fired.
+    if target and target.host and not target.vulnerable and state.held>=105 then
+        state.release,state.held,state.x,state.y=26,0,0,0
         return 0,0,state
     end
     if sx==0 and sy==0 then return state.x,state.y,state end

@@ -21,7 +21,11 @@ local function entity(kind,x,y,size)
 end
 function Game() return game end
 function GetPtrHash(e) return e end
-function include(name) return dofile(modroot.."/"..name..".lua") end
+local loaded={}
+function include(name)
+    if not loaded[name] then loaded[name]=dofile(modroot.."/"..name..".lua") end
+    return loaded[name]
+end
 function RegisterMod()
     return {
         AddCallback=function(_,id,f) cb[id]=f end,
@@ -111,7 +115,7 @@ local function init()
     function player:CanPickSoulHearts() return true end
     function player:GetHearts() return self.health end
     function player:GetSoulHearts() return 0 end
-    function player:GetDamageCooldown() return 2*math.max(0,(self.safeUntil or 0)-tick) end
+    function player:GetDamageCooldown() return math.max(0,(self.safeUntil or 0)-tick) end
     function player:HasInvincibility() return self.shield == true end
     function player:GetPlayerType() return PlayerType.PLAYER_ISAAC end
     function player:GetMaxHearts() return 6 end
@@ -220,8 +224,7 @@ end
 local function move(radius)
     local p,v=player.Position,player.Velocity
     local x,y=axis(1,0),axis(3,2)
-    local speed=5.5*player.MoveSpeed/math.max(1,math.sqrt(x*x+y*y))
-    v.X,v.Y=v.X*0.75+x*speed*0.25,v.Y*0.75+y*speed*0.25
+    local speed=4.2*player.MoveSpeed/math.max(1,math.sqrt(x*x+y*y))
     local function fits(px,py)
         if not radius then return not blocked(px,py) end
         return not (blocked(px-radius,py-radius) or blocked(px+radius,py-radius)
@@ -229,6 +232,7 @@ local function move(radius)
     end
     if fits(p.X+v.X,p.Y) then p.X=p.X+v.X else v.X=0 end
     if fits(p.X,p.Y+v.Y) then p.Y=p.Y+v.Y else v.Y=0 end
+    v.X,v.Y=v.X*0.88+x*speed*0.12,v.Y*0.88+y*speed*0.12
 end
 local function pickup(variant,x,y,seed)
     local item=entity(EntityType.ENTITY_PICKUP,x,y,8)
@@ -245,6 +249,41 @@ function api.supplies()
         return player
     end
     return dofile(testroot.."/supply_cases.lua")(setup,entity,pickup,step,input,move,room,game)
+end
+
+function api.catalog()
+    return dofile(testroot.."/catalog_cases.lua")()
+end
+
+function api.pickups()
+    local function setup(items)
+        init()
+        clear,entities=true,items or {}
+        return player,entities
+    end
+    return dofile(testroot.."/pickup_cases.lua")(setup,pickup,step,move,room,function() return status end)
+end
+
+function api.forgotten()
+    local getPlayer=Isaac.GetPlayer
+    local function setup(reverse,n)
+        init()
+        local body=player
+        init()
+        local soul=player
+        count=n or 2
+        function Isaac.GetPlayer(i)
+            if (i==0)==(not reverse) then return body end
+            return soul
+        end
+        return body,soul,entities,rocks
+    end
+    local function travel(open)
+        clear,door=true,open
+    end
+    local result=dofile(testroot.."/forgotten_cases.lua")(setup,entity,step,input,move,travel,vec,distance)
+    Isaac.GetPlayer=getPlayer
+    return result
 end
 
 function api.attacks()

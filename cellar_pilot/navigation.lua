@@ -20,7 +20,7 @@ function Nav.reachable(map, p)
         end
     end
     if not map.cells[start] then return {} end
-    local seen = {[start] = {steps=0, cell=map.cells[start]}}
+    local seen = {[start] = {steps=0, cost=0, cell=map.cells[start]}}
     local queue = {start}
     local head = 1
     while head <= #queue do
@@ -28,13 +28,47 @@ function Nav.reachable(map, p)
         head = head + 1
         local node = seen[i]
         for _, j in ipairs(node.cell.links) do
-            if map.cells[j] and not seen[j] then
-                seen[j] = {steps=node.steps+1, first=node.first or map.cells[j], cell=map.cells[j]}
-                queue[#queue+1] = j
+            local cell=map.cells[j]
+            if cell and (not seen[j] or map.patrol) then
+                -- Wall Huggers patrol the perimeter even after clear.
+                -- Cross it at the door instead of following it along a wall.
+                local cost=node.cost+1+(map.patrol and #cell.links<4 and 4 or 0)
+                if not seen[j] or cost<seen[j].cost then
+                    seen[j] = {steps=node.steps+1,cost=cost,first=node.first or cell,cell=cell}
+                    queue[#queue+1] = j
+                end
             end
         end
     end
     return seen
+end
+
+-- Only unpressed room switches appear in map.plates. Do not drop the
+-- current destination simply because another plate became a step closer.
+function Nav.plate(map,seen,p,fight,frame)
+    local id=fight.plateFocus
+    local node=seen[id]
+    local retry=fight.plateRetry or {}
+    fight.plateRetry=retry
+    if node and map.plates[id] then
+        if node.steps<fight.plateSteps then
+            fight.plateSteps,fight.plateSince=node.steps,frame
+        end
+        if frame-fight.plateSince<100 then return map.plates[id] end
+        retry[id]=frame+120
+    end
+    local best,cost=nil,math.huge
+    for i,c in pairs(map.plates) do
+        if seen[i] and frame>=(retry[i] or 0) then
+            local d=seen[i].steps*40+math.sqrt((c.x-p.x)^2+(c.y-p.y)^2)
+            if d<cost or (d==cost and i<best) then best,cost=i,d end
+        end
+    end
+    fight.plateFocus=best
+    if best then
+        fight.plateSteps,fight.plateSince=seen[best].steps,frame
+        return map.plates[best]
+    end
 end
 
 function Nav.waypoint(map, seen, p, goal)
@@ -54,6 +88,32 @@ function Nav.waypoint(map, seen, p, goal)
         end
     end
     return nextCell
+end
+
+-- Pedestals, solid entities and moving hazards can prevent an otherwise
+-- walkable grid step. Temporarily avoid that step, keeping the exit itself.
+function Nav.bypass(map,seen,p,goal,fight,frame,stalled)
+    local id=Nav.index(map,goal.x,goal.y)
+    local node=seen[id]
+    local block=fight.block
+    if block and (block.key~=goal.key or frame>=block.untilFrame) then
+        block,fight.block=nil,nil
+    end
+    if stalled and not block and node and node.first then
+        local step=Nav.index(map,node.first.x,node.first.y)
+        if step~=id then
+            block={key=goal.key,index=step,untilFrame=frame+45}
+            fight.block=block
+        end
+    end
+    if block and map.cells[block.index] and block.index~=Nav.index(map,p.x,p.y) then
+        local saved=map.cells[block.index]
+        map.cells[block.index]=nil
+        local alternate=Nav.reachable(map,p)
+        if alternate[id] then return alternate end
+        map.cells[block.index]=saved
+    end
+    return seen
 end
 
 -- Cross the midpoint of two static spike tiles. Before committing, brake

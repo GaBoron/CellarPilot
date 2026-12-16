@@ -9,7 +9,7 @@ local function clear(map,x,y,vx,vy,t)
     local n=math.ceil(max(abs(vx),abs(vy))*t/10)
     for i=1,n-1 do
         local u=t*i/n
-        if map.solid[Nav.index(map,x+vx*u,y+vy*u)] then return false end
+        if (map.cover or map.solid)[Nav.index(map,x+vx*u,y+vy*u)] then return false end
     end
     return true
 end
@@ -40,8 +40,8 @@ end
 function Aim.choose(map,p,enemies,primary,mx,my,fight,sx,sy)
     if not primary or not p.normal then return sx,sy end
     local speed=p.speed*(mx*my==0 and 1 or 0.7071)
-    local vx,vy=p.vx*0.75+speed*mx*0.25,p.vy*0.75+speed*my*0.25
-    local x,y=p.x+vx,p.y+vy
+    local vx,vy=p.vx*0.88+speed*mx*0.12,p.vy*0.88+speed*my*0.12
+    local x,y=p.x+p.vx,p.y+p.vy
     local best,score=nil,math.huge
     for _,axis in ipairs(axes) do
         local ax,ay=axis[1],axis[2]

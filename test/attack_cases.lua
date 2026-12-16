@@ -107,18 +107,69 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
     alcove(-1,0)
     alcove(0,1)
     alcove(0,-1)
-    local clearance=math.huge
-    for i=0,7 do
+    do
+        local p,items,rocks=setup()
+        function p:GetPlayerType() return PlayerType.PLAYER_THELOST_B end
+        function p:HasWeaponType(w) return w==W.WEAPON_TEARS end
+        function p:GetTearMovementInheritance() return vec(0,0) end
+        p.CanFly=true
+        items[1]=entity(10,240,160,12)
+        items[1].HitPoints=10
+        rocks[64]=true
+        step(Keyboard.KEY_F8)
+        assert(axis(5,4)==1,"spectral shot blocked by a rock")
+    end
+    do
         local p,items=setup()
+        items[1]=entity(10,240,160,12)
+        items[1].HitPoints=10
+        items[2]=entity(EntityType.ENTITY_MOVABLE_TNT,160,160,16)
+        step(Keyboard.KEY_F8)
+        assert(axis(5,4)==0,"shot into a nearby barrel")
+        items[2].Position=vec(160,240)
+        step()
+        assert(axis(5,4)==1,"held fire after the barrel moved")
+    end
+    do
+        local p=setup()
+        local room=Game():GetRoom()
+        local old=room.GetGridEntity
+        local plates={}
+        for _,i in ipairs({32,42,92,102}) do
+            plates[i]={State=0,GetType=function() return GridEntityType.GRID_PRESSURE_PLATE end,
+                GetVariant=function() return 0 end}
+        end
+        function room:GetGridEntity(i) return plates[i] end
+        local left=4
+        for t=1,600 do
+            step(t==1 and Keyboard.KEY_F8 or nil)
+            move(p.Size)
+            for i,plate in pairs(plates) do
+                if plate.State==0 and distance(p.Position,room:GetGridPosition(i))<12 then
+                    left,plate.State=left-1,3
+                end
+            end
+            if left==0 then break end
+        end
+        room.GetGridEntity=old
+        assert(left==0,"missed pressure plates")
+    end
+    local clearance=math.huge
+    local slow=math.huge
+    for i=0,23 do
+        local p,items=setup()
+        if i<8 then p.MoveSpeed=1.25 end
         local angle=i*math.pi/4
-        local x,y=math.cos(angle)*5,math.sin(angle)*5
+        local speed=i<16 and 5 or 3.5
+        local x,y=math.cos(angle)*speed,math.sin(angle)*speed
         p.Position=vec(280,160)
-        local b=entity(EntityType.ENTITY_PROJECTILE,280-x*30,160-y*30,6)
+        local ticks=i<16 and 30 or 36
+        local b=entity(EntityType.ENTITY_PROJECTILE,280-x*ticks,160-y*ticks,6)
         b.Velocity=vec(x,y)
-        b.Height,b.FallingSpeed,b.FallingAccel=-46.5,-3.1,0.3
+        b.Height,b.FallingSpeed,b.FallingAccel=-ticks*(0.15*(ticks+1)-3.1)+0.01,-3.1,0.3
         b.ProjectileFlags=ProjectileFlags.EXPLODE
         items[1]=b
-        for j=1,30 do
+        for j=1,ticks do
             step(j==1 and Keyboard.KEY_F8 or nil)
             move(p.Size)
             b.Position.X,b.Position.Y=b.Position.X+x,b.Position.Y+y
@@ -126,8 +177,18 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
             b.Height=b.Height+b.FallingSpeed
         end
         local d=distance(b.Position,p.Position)
-        assert(d>=98,"caught in landing "..i.." distance "..d)
-        clearance=math.min(clearance,d)
+        if i<8 or i>=16 then
+            assert(d>=98,"caught in landing "..i.." distance "..d)
+            clearance=math.min(clearance,d)
+        else
+            -- At base speed from rest this impact cannot be cleared in
+            -- 30 frames. Check how much of the possible escape was used.
+            local maxTravel=4.2*(30-(1-0.88^30)/0.12)
+            assert(d>maxTravel*0.9,"stopped in the blast at "..d)
+            slow=math.min(slow,d)
+        end
     end
-    return {charges="pass",hosts="pass",alcoves="pass",explosions=8,minDistance=math.floor(clearance)}
+    return {charges="pass",hosts="pass",alcoves="pass",switches="pass",spectral="pass",tnt="pass",
+        explosions=16,minDistance=math.floor(clearance),
+        baseSpeedDistance=math.floor(slow)}
 end

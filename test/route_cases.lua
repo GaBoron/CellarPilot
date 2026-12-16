@@ -15,7 +15,7 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
             IsOpen=function() return not locked end,IsLocked=function() return locked end}
     end
     local function grid(i,t,v)
-        cells[i]={GetType=function() return t end,GetVariant=function() return v or 0 end}
+        cells[i]={State=0,GetType=function() return t end,GetVariant=function() return v or 0 end}
     end
     local function start(items,continued)
         cells,doors,layout,kind,stage,alt,mirror={},{},{},R.ROOM_DEFAULT,1,false,false
@@ -77,9 +77,9 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     slot.Variant,slot.InitSeed=2,501
     p=start({slot})
     expect("Donate",K.KEY_F8)
-    for _=1,34 do
+    for _=1,55 do
         move()
-        if p.Position.X>=217 and p.health==6 then p.health=5 end
+        if p.Position.X>=217 and p.health==6 then p.health=5 step() break end
         step()
     end
     assert(p.health==5)
@@ -245,7 +245,7 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     expect("Passive")
     p.character=PlayerType.PLAYER_CAIN_B
     expect("Break down")
-    -- Smoke-test every selectable character under every normal target.
+    -- Smoke-test the ten normal routes followed by a Greed wave.
     -- This checks startup and decision input, not whole-run completion.
     local checks=0
     for id=0,37 do
@@ -253,13 +253,27 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
             and id~=PlayerType.PLAYER_THESOUL and id~=PlayerType.PLAYER_ESAU then
             p=start()
             p.character=id
+            if id==PlayerType.PLAYER_THEFORGOTTEN_B then
+                local soul=setmetatable({CanFly=true},{__index=p})
+                function soul:GetPlayerType() return PlayerType.PLAYER_THESOUL_B end
+                function soul:GetOtherTwin() return p end
+                function p:GetOtherTwin() return soul end
+                soul.ControllerIndex,p.ControllerIndex=0,0
+            end
             gate(2,85,R.ROOM_BOSS)
             expect("] Boss",K.KEY_F8)
-            for _=1,11 do
+            for _=1,10 do
                 expect("] Boss",K.KEY_F9)
                 assert(input(A.ACTION_RIGHT)==1)
                 checks=checks+1
             end
+            game.greed,level.GreedModeWave=true,8
+            doors={}
+            grid(67,GridEntityType.GRID_PRESSURE_PLATE,2)
+            expect("Greed] Next wave",K.KEY_F9)
+            assert(input(A.ACTION_RIGHT)==1)
+            checks=checks+1
+            game.greed=false
         end
     end
     assert(checks==374)

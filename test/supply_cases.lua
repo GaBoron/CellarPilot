@@ -49,6 +49,18 @@ return function(setup,entity,pickup,step,input,move,room,game)
 
     local boss=foe(380,160)
     boss.boss=true
+    p=setup(true)
+    p.active,p.charged=C.COLLECTIBLE_MONSTROS_TOOTH,true
+    start(nil)
+    p=setup(false,{boss})
+    p.active,p.charged=C.COLLECTIBLE_MONSTROS_TOOTH,true
+    start(item)
+    p=setup(true)
+    p.active,p.charged,p.health=C.COLLECTIBLE_GUPPYS_PAW,true,2
+    start(item)
+    p=setup(true)
+    p.active,p.charged,p.health=C.COLLECTIBLE_GUPPYS_PAW,true,4
+    start(nil)
     p=setup(false,{boss})
     p.active,p.charged=C.COLLECTIBLE_BOX_OF_FRIENDS,true
     start(nil)

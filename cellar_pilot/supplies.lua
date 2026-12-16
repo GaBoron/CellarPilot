@@ -229,7 +229,7 @@ local function context(player,p,room,state,enemies,threats,fight)
         ctx.gateHeal=state.normalGate
         ctx.rewardTaken=fight.sawReward and #state.pedestals==0
         ctx.justCollected=ctx.rewardTaken and player:GetCollectibleCount()>fight.sawReward
-        ctx.expendable=state.expendable
+        ctx.expendable,ctx.loose=state.expendable,state.loose
         ctx.reroll=state.reroll
         ctx.collect=state.goal and state.goal.collect
         ctx.stock=0

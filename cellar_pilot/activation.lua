@@ -58,6 +58,16 @@ local function group(profiles,effect,...)
 end
 
 function Activation.extend(active,cards,pills)
+    group(active,{push=true},C.COLLECTIBLE_POOP)
+    group(active,{slot=true},C.COLLECTIBLE_PORTABLE_SLOT)
+    group(active,{gift=true,singleUse=true},C.COLLECTIBLE_ALABASTER_BOX)
+    group(active,{convertRed=true},C.COLLECTIBLE_GUPPYS_PAW)
+    group(active,{singleTarget=true},C.COLLECTIBLE_MONSTROS_TOOTH)
+    group(cards,{afterKills=true},K.CARD_REVERSE_DEATH)
+    group(cards,{boost=true,tempHeart=true},K.CARD_REVERSE_EMPRESS)
+    group(cards,{shield=true},K.CARD_REVERSE_CHARIOT)
+    group(cards,{reroll=true,mayDelete=true,changesDrops=true},K.CARD_SOUL_EDEN)
+    group(pills,{shield=true},P.PILLEFFECT_SUNSHINE)
     group(active,{supplies=true},C.COLLECTIBLE_FORTUNE_COOKIE)
     local floorItem={spawnItem=true,singleUse=true}
     group(active,floorItem,C.COLLECTIBLE_MYSTERY_GIFT,C.COLLECTIBLE_EDENS_SOUL)
@@ -158,12 +168,21 @@ function Activation.allowed(effect,ctx)
     if effect.nearby and ctx.nearby==0 then return false end
     if effect.roomOnly and not (ctx.hard or ctx.danger) then return false end
     if effect.mayDelete and not ctx.expendable then return false end
+    if effect.changesDrops and ctx.loose then return false end
     if effect.changesBoss and not ctx.boss and not ctx.critical and not ctx.bossDone then return false end
     if effect.changesReward and not (ctx.rewardTaken or ctx.bossDone) then return false end
     return true
 end
 
 function Activation.score(e,ctx,add)
+    -- Don't summon a stomp in an empty room or while touching a target.
+    if e.singleTarget and ctx.targets>0 and ctx.nearest>65 and (ctx.hard or ctx.total>=35) then
+        add(60,"stomp")
+    end
+    if e.convertRed and ctx.critical and ctx.redUser and ctx.canSoul and ctx.missing>=2
+        and not ctx.fragile and not ctx.freeHeal and ctx.red+ctx.missing>=4 then
+        add(130,"convert health")
+    end
     if e.mantle and not ctx.mantle then add(100,"mantle") end
     if e.jump and ctx.danger and ctx.grounded then add(72,"jump") end
     if e.proc and ctx.bloodBonus and ctx.hard then add(36,"proc") end
@@ -184,6 +203,10 @@ function Activation.score(e,ctx,add)
     if e.army and (ctx.clear or ctx.hard) then add(35,"army") end
     if e.afterKills and ctx.kills>=3 and (ctx.clear or ctx.hard) then add(28,"reinforce") end
     if not ctx.clear then return end
+    if e.slot and ctx.exploring and not ctx.collect and ctx.coins>=ctx.coinReserve+15 then
+        add(8,"surplus")
+    end
+    if e.gift and ctx.exploring and not ctx.blind and not ctx.collect then add(80,"angel gift") end
     if e.eternal and ctx.redUser and not ctx.eternal and ctx.bossDone then add(35,"eternal") end
     if e.rotten and ctx.redUser and ctx.missing>=2 and not ctx.freeHeal then add(27,"rotten") end
     if e.jar then

@@ -255,6 +255,12 @@ function api.catalog()
     return dofile(testroot.."/catalog_cases.lua")()
 end
 
+function api.inventoryMatrix(id)
+    init()
+    clear=true
+    return dofile(testroot.."/inventory_matrix.lua")(id,player,room,level)
+end
+
 function api.pickups()
     local function setup(items)
         init()
@@ -309,6 +315,12 @@ function api.field()
     end
     return dofile(testroot.."/field_cases.lua")(setup,entity,pickup,step,input,move,room,level,
         function() return status end,travel)
+end
+
+function api.switchRoom(id,route,seed)
+    init()
+    return dofile(testroot.."/switch_room.lua")(id,route,seed,player,room,game,entities,
+        entity,step,move,vec,distance,function() return status end)
 end
 
 function api.routes()

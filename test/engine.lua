@@ -38,6 +38,7 @@ do
     -- to logical slot 1, so only accept a selection after our one pulse.
     mod:AddCallback(ModCallbacks.MC_POST_SAVESLOT_LOAD,function(_,slot,isSelected,raw)
         rawSlot=raw or -1
+        if queue.menuSlot1 then event("menu slot "..rawSlot.." selected "..tostring(isSelected)) end
         selected=confirmed and isSelected==true and rawSlot==1 and slot==1
         if active then profile() end
         if queue.menuSlot1 and confirmed and not selected then abort("unexpected slot "..rawSlot) end
@@ -74,6 +75,7 @@ do
             ticks=ticks+1
             if ticks>600 then return abort("menu timeout") end
             local menu=MenuManager.GetActiveMenu()
+            if ticks%30==0 then event("menu tick "..ticks.." view "..menu.." slot "..rawSlot) end
             if not target then
                 if ticks<90 then return end
                 if menu~=M.TITLE then return abort("unexpected title "..tostring(menu)) end
@@ -112,6 +114,23 @@ do
         index=index+1
         if not queue[index] then event("finish") else restart=true end
     end
+    -- An input request alone doesn't prove that the game accepted it.
+    -- Log only callbacks from the requesting player and slot. A pill
+    -- request uses a colour, but its callback reports the actual effect.
+    local confirmedRequest
+    local function used(source,id,player)
+        if not active or not request or request==confirmedRequest or not player
+            or GetPtrHash(player)~=owner or request.source~=source then return end
+        if source~="Pill" and request.id~=id then return end
+        confirmedRequest=request
+        event(table.concat({"used",source,request.id,id,frames}," "))
+    end
+    mod:AddCallback(ModCallbacks.MC_USE_ITEM,function(_,id,_,player,_,slot)
+        if slot==ActiveSlot.SLOT_PRIMARY then used("Item",id,player)
+        elseif slot==ActiveSlot.SLOT_POCKET then used("Pocket",id,player) end
+    end)
+    mod:AddCallback(ModCallbacks.MC_USE_CARD,function(_,id,player) used("Card",id,player) end)
+    mod:AddCallback(ModCallbacks.MC_USE_PILL,function(_,id,player) used("Pill",id,player) end)
     mod:AddCallback(ModCallbacks.MC_POST_GAME_END,function(_,dead)
         finish(dead and "death" or "wrong-ending")
     end)

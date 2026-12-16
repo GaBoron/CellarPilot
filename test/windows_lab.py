@@ -103,8 +103,16 @@ def idle():
             "Isaac or REPENTOGON Launcher is already running")
 
 
+def check_client():
+    # The Steam build may spawn the desktop client and exit with 0x35
+    # if the user closed it. Never use a test run to start that client.
+    require(any((p.info["name"] or "").lower() == "steam.exe" for p in psutil.process_iter(["name"])),
+            "Steam client absent. Skipping the Steam build to avoid launching the client.")
+
+
 def preflight(log):
     idle()
+    check_client()
     require(LAUNCHER.name.lower() == "repentogonlauncher.exe", "Unexpected launcher")
     for path in (LAUNCHER, GAME / "isaac-ng.exe", OPTIONS, ENGINE_LOG, MAIN):
         check_path(path)
@@ -187,6 +195,12 @@ def monitor(job, output, seconds, previous):
     while time.monotonic() < deadline:
         time.sleep(0.5)
         running = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)
+        for pid in running or ():
+            try:
+                require(psutil.Process(pid).name().lower() != "steam.exe",
+                        "Engine attempted to launch Steam. Stopping the private job.")
+            except psutil.NoSuchProcess:
+                continue
         if ENGINE_LOG.exists() and ENGINE_LOG.stat().st_mtime_ns != previous:
             with ENGINE_LOG.open("rb") as src:
                 src.seek(offset)
@@ -252,6 +266,7 @@ def run_private(output, seconds, previous, menu_slot1=False):
             win32api.TerminateProcess(proc, 1)
             raise
         stack.callback(stop_job, desktop, job)
+        check_client()
         win32process.ResumeThread(thread)
         monitor(job, output, seconds, previous)
 

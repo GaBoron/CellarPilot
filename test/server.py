@@ -9,6 +9,7 @@ from typing import Any, Literal
 from lupa.lua53 import LuaRuntime
 from mcp.server.fastmcp import FastMCP
 import native
+import pilot_trace
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
@@ -68,9 +69,28 @@ def engine_matrix(seed: int) -> dict[str, Any]:
 
 
 @mcp.tool()
+def switch_matrix(seed: int, first: int = 0, count: int = 34) -> dict[str, Any]:
+    """Run the four-plate trap regression with different character IDs, routes and layouts."""
+    jobs = native.matrix(seed)
+    if not 0 <= first < first + count <= len(jobs):
+        raise ValueError("out of range matrix slice")
+    rows = []
+    for player, route, value in jobs[first:first+count]:
+        frames, left = load_game().switchRoom(player, route, value)
+        rows.append(dict(player=player, route=native.ROUTES[route-2], seed=value, frames=frames, remaining=left))
+    return {"cases": len(rows), "failed": [r for r in rows if r["remaining"]], "rows": rows}
+
+
+@mcp.tool()
 def engine_report(seed: int) -> dict[str, Any]:
     """Read isolated REPENTOGON results from the configured engine log."""
     return native.report(os.environ["PILOT_ENGINE_LOG"], seed)
+
+
+@mcp.tool()
+def compare_inputs(seed: int) -> dict[str, Any]:
+    """Compare logged control masks and trajectory checksums for one seed."""
+    return pilot_trace.compare(os.environ["PILOT_REFERENCE_LOG"], os.environ["PILOT_ENGINE_LOG"], seed)
 
 
 @mcp.tool()
@@ -83,6 +103,14 @@ def check_decisions() -> dict[str, Any]:
 def check_supplies() -> dict[str, Any]:
     """Verify item, card, rune and pill choices and the resulting one-frame inputs."""
     return dict(load_game().supplies().items())
+
+
+@mcp.tool()
+def inventory_matrix() -> dict[str, Any]:
+    """Compare normalized free offers and active-use opportunities across all selectable roles."""
+    game = load_game()
+    rows = [dict(player=p, **dict(game.inventoryMatrix(p).items())) for p in native.PLAYERS]
+    return {"roles": len(rows), "offers": sum(r["offers"] for r in rows), "rows": rows}
 
 
 @mcp.tool()

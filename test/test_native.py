@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import native
+import pilot_trace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / ".deps"))
@@ -36,6 +37,46 @@ def first(text):
 
 
 class NativeTests(unittest.TestCase):
+    def test_inventory_requests_and_names(self):
+        request = "[Cellar Pilot] Request Item 34 / damage\n"
+        row = first(START + request * 2 + WIN + request)
+        self.assertEqual(row["requests"], 2)
+        self.assertEqual(native._cell(row, "name"), "犹大")
+        self.assertEqual(native._cell(row, "actions"), "Item 34 / damage ×2")
+        self.assertEqual(len(native.NAMES), 34)
+
+    def test_compare_real_lua_recorder(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().file = (HERE.parent / "cellar_pilot/trace.lua").as_posix()
+        lua.execute("""
+            local t=dofile(file)
+            local p={Position={X=10,Y=15},GetHearts=function() return 2 end,GetSoulHearts=function() return 2 end,
+                GetActiveItem=function() return 34 end,GetPlayerType=function() return 3 end}
+            local game={Difficulty=1,GetStartSeed=function() return 82 end,GetFrameCount=function() return 1 end,
+                GetStage=function() return 1 end,GetCurrentRoomIndex=function() return 84 end}
+            function game:GetSeeds() return self end
+            function game:GetLevel() return self end
+            function record(turn,shift)
+                local events={}
+                Isaac={GetPlayer=function() return p end,DebugString=function(s) table.insert(events,s) end}
+                for i=1,93 do
+                    p.Position.X=i+shift
+                    t.step(game,{[1]=true,[9]=i==turn},"Chest")
+                end
+                t.close()
+                return table.concat(events,"\\n")
+            end
+        """)
+        record = lua.globals().record
+        def compare(other):
+            with patch.object(Path, "open", side_effect=[io.StringIO(record(91, 0)), io.StringIO(other)]):
+                return pilot_trace.compare("reference", "batch", 82)
+        self.assertEqual(compare(record(91, 0))["checked_through"], 93)
+        self.assertEqual(compare(record(92, 0))["frame"], 91)
+        self.assertEqual(compare(record(91, 1))["by"], 90)
+        with self.assertRaises(ValueError):
+            compare(record(91, 0).replace("82 90 ", "82 89 "))
+
     def test_matrix_order_and_seed_assignment(self):
         jobs = native.matrix(SEED)
         self.assertEqual(len(jobs), 374)
@@ -214,12 +255,24 @@ class EngineTests(unittest.TestCase):
             render(30)
             assert(started)
             cb.MC_POST_GAME_STARTED(nil,false)
+            ActiveSlot={SLOT_PRIMARY=0,SLOT_POCKET=2}
+            owner=Isaac.GetPlayer(0)
+            function GetPtrHash(e) return e end
+            request={source="Item",id=45}
+            cb.MC_USE_ITEM(nil,45,nil,{},0,0)
+            cb.MC_USE_ITEM(nil,45,nil,owner,0,2)
+            cb.MC_USE_ITEM(nil,45,nil,owner,0,0)
+            cb.MC_USE_ITEM(nil,45,nil,owner,0,0)
+            request={source="Pill",id=3}
+            cb.MC_USE_PILL(nil,12,owner)
             update(100)
             progress.rush=true
             update(1)
         """)
         events = list(lua.globals().events.values())
         self.assertIn("[PilotLab] audit Rush", events)
+        attempt, = native.summary(native.results(events, SEED))["attempts"]
+        self.assertEqual(attempt["callbacks"], {"Item 45": 1, "Pill 3 → 12": 1})
         self.assertIn("[PilotLab] boss Rush -5", events)
         self.assertEqual(native.summary(native.results(events, SEED))["won"], 1)
 

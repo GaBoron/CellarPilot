@@ -131,7 +131,11 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
         assert(axis(5,4)==1,"held fire after the barrel moved")
     end
     do
-        local p=setup()
+        local p,items=setup()
+        items[1]=entity(EntityType.ENTITY_CONSTANT_STONE_SHOOTER,280,160,14)
+        items[1].HitPoints=1
+        items[1].IsActiveEnemy=function() return true end
+        items[1].IsVulnerableEnemy=function() return false end
         local room=Game():GetRoom()
         local old=room.GetGridEntity
         local plates={}

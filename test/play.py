@@ -15,20 +15,22 @@ async def main():
                                    args=[str(Path(__file__).with_name("server.py"))],
                                    env={k: v for k, v in os.environ.items()
                                         if k in ("PYTHONPATH", "ISAAC_ENUMS", "PILOT_MODROOT", "PILOT_ENGINE_LOG",
-                                                 "PYTHONDONTWRITEBYTECODE")})
+                                                 "PILOT_REFERENCE_LOG", "PYTHONDONTWRITEBYTECODE")})
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
             checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field",
                       "check_attacks", "check_pickups", "check_catalog", "check_forgotten"]
-            assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", *checks}
+            assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", "compare_inputs",
+                                  "switch_matrix", "inventory_matrix", *checks}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap", "crowd"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:
                 tasks = [(check, {}) for check in checks]
+                tasks.append(("inventory_matrix", {}))
                 tasks.extend(("benchmark", {"scenario": s}) for s in cases)
                 # Cover all four openings, side entries, pits, spawns and intercepted shots.
                 tasks.append(("benchmark", {"scenario": "nest", "runs": 32}))

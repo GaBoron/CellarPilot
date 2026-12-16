@@ -8,6 +8,7 @@ local Opportunities=include("opportunities")
 local Obstacles=include("obstacles")
 local Charge=include("charge")
 local Forgotten=include("forgotten")
+local Trace=include("trace")
 local routeIndex,progress=1,{}
 local game = Game()
 local enabled, combatOnly, running = false, false, false
@@ -34,6 +35,7 @@ local function reset()
 end
 
 local function stop()
+    Trace.close()
     running, enabled = false, false
     reset()
 end
@@ -241,7 +243,9 @@ local function update()
         end
     else
         status = "Combat"
-        if not combatOnly and #enemies==0 then
+        -- Indestructible turrets remain active until the plates are down.
+        -- Combat.plan still prioritizes a vulnerable enemy over this goal.
+        if not combatOnly and next(map.plates) then
             goal=Nav.plate(map,seen,p,fight,frame)
             if goal then status="Switch" end
         end
@@ -280,6 +284,7 @@ mod:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, CallbackPriority.EARLY,
     end)
 
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function(_,continued)
+    Trace.close()
     bankIndex=1
     progress={floor=Opportunities.floor(continued),bank=bankModes[bankIndex]}
     reset()
@@ -296,6 +301,7 @@ mod:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, enterRoom)
 mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     if not running then return end
     if Input.IsButtonTriggered(Keyboard.KEY_F8, 0) then
+        Trace.close()
         enabled = not enabled
         reset()
         status, noticeUntil = enabled and "On" or "Off", game:GetFrameCount()+75
@@ -329,7 +335,12 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         progress.floor.unknown=true
     end
     if enabled then
-        local ok, err = pcall(update)
+        local ok, err = pcall(function()
+            update()
+            if enabled and not game:IsPaused() then
+                Trace.step(game,held,game:IsGreedMode() and "Greed" or Routes.names[routeIndex])
+            end
+        end)
         if not ok then
             enabled = false
             release()

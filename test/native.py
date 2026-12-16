@@ -8,6 +8,9 @@ from collections import Counter
 from pathlib import Path
 
 PLAYERS = [n for n in range(38) if n not in (11, 12, 17, 20)]
+BASE_NAMES = ("以撒", "抹大拉", "该隐", "犹大", "???", "夏娃", "参孙", "阿撒泻勒", "拉撒路",
+              "伊甸", "游魂", "莉莉丝", "店主", "亚玻伦", "遗骸", "伯大尼", "雅各和以扫")
+NAMES = dict(zip(PLAYERS, BASE_NAMES + tuple("堕化" + n for n in BASE_NAMES[:-1]) + ("堕化雅各",)))
 ROUTES = ("Chest", "Dark", "Mega", "Rush", "Hush", "Void", "Mother", "Beast", "Isaac", "Satan", "Greed")
 
 
@@ -41,7 +44,12 @@ TERMINAL = {"win", "death", "timeout", "stuck", "disabled", "wrong-ending", "mis
 
 
 def _engine_line(row, line):
-    if match := STAGE.search(line):
+    if "[Cellar Pilot] Request " in line:
+        action = line.split("[Cellar Pilot] Request ", 1)[1].strip()
+        row["requests"] = row.get("requests", 0) + 1
+        actions = row.setdefault("actions", {})
+        actions[action] = actions.get(action, 0) + 1
+    elif match := STAGE.search(line):
         row["stage"] = int(match[1])
         row["deepest"] = max(row["deepest"], row["stage"])
     elif match := DEATH.search(line):
@@ -59,6 +67,13 @@ def _event(row, name, values):
         row["slot"] = int(slot)
     elif name == "unselected":
         row["unselected"] = True
+    elif name == "used":
+        source, requested, actual, frame = values
+        if source not in ("Item", "Pocket", "Card", "Pill") or int(frame)<0:
+            raise ValueError("invalid action callback")
+        key = f"{source} {int(requested)}" + (f" → {int(actual)}" if source == "Pill" else "")
+        callbacks = row.setdefault("callbacks", {})
+        callbacks[key] = callbacks.get(key, 0) + 1
     elif name == "loadout":
         player, value, item, difficulty, unlocked = values
         if unlocked not in ("true", "false") or "actual_player" in row:
@@ -191,19 +206,25 @@ RESULT_NAMES = {
     "unverified": "无法验证",
 }
 COLUMNS = {
-    "player": "计划角色编号", "route": "目标路线", "seed": "计划种子", "seed_code": "游戏种子",
+    "player": "计划角色编号", "name": "角色", "route": "目标路线", "seed": "计划种子", "seed_code": "游戏种子",
     "result": "本次结果", "attempts": "尝试次数", "diagnostic": "仅诊断", "issues": "验证标记",
     "slot": "原始存档槽", "unlocked_29": "成就29已解锁", "aligned": "存档对齐",
     "actual_player": "实际角色编号", "actual_seed": "实际种子", "difficulty": "实际难度",
     "active_item": "初始主动编号", "deepest": "最深层编号", "stage": "最后楼层编号",
     "room": "最后采样房间", "frames": "逻辑帧数", "seconds": "游戏时间（秒）",
-    "status": "最后采样动作", "killer": "致死来源", "spawner": "来源生成者",
+    "status": "最后采样动作", "requests": "使用请求数", "actions": "使用请求明细（含炸弹）",
+    "callbacks": "游戏使用回调（空白表示无记录）",
+    "killer": "致死来源", "spawner": "来源生成者",
     "damage_flags": "伤害标志", "boss": "击杀目标", "boss_room": "击杀房间", "claimed": "引擎报告",
 }
 
 
 def _cell(row, key):
     value = row.get(key, "")
+    if key == "name":
+        return NAMES[row["player"]]
+    if key in ("actions", "callbacks"):
+        value = " | ".join(f"{k} ×{v}" for k, v in row.get(key, {}).items())
     if key == "result":
         return RESULT_NAMES[value]
     if key == "issues":

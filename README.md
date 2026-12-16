@@ -77,14 +77,18 @@ python test/play.py
 python test/play.py check_decisions '{}'
 python test/play.py check_supplies '{}'
 python test/play.py check_routes '{}'
+python test/play.py inventory_matrix '{}'
+python test/play.py switch_matrix '{"seed":166296294,"count":374}'
 python test/play.py simulate '{"scenario":"floor","seed":1,"sample_every":30}'
 ```
 
 [MCP 服务](test/server.py) 通过标准输入输出运行，客户端会自动启动和关闭它。可通过环境变量 `PILOT_MODROOT` 指定已安装的 Mod 目录。模拟器执行 Mod 的 Lua 回调，模拟受限的房间布局、碰撞、移动和弹道。初始角色与路线组合检查只验证初始房间的输入。模拟种子控制测试场景的变化，不能推算实机整局通关率。
 
+其中 `inventory_matrix` 用统一品质、库存和血量对比 34 个角色的免费拾取、空房和高压战斗决策。`switch_matrix` 检查不同角色和路线在四开关房的移动，炮台保留实体但不模拟发射。二者均使用合成场景。
+
 ### Windows 引擎测试
 
-[实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置，Steam 可能显示游戏中。它会备份原文件，临时关闭云存档、失焦暂停和声音，使用 1 号档本地副本，结束后恢复并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
+[实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置。Steam 版游戏可能主动启动客户端，因此驱动仅在 Steam 已运行时允许开局，期间 Steam 可能显示游戏中。它会备份原文件，临时关闭云存档、失焦暂停和声音，使用 1 号档本地副本，结束后恢复并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
 
 ```powershell
 python test/windows_lab.py --allow-local-copy --menu-slot1 --seed 166296294 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:TEMP\pilot-run.log"
@@ -92,5 +96,7 @@ python test/native.py "$env:TEMP\pilot-run.log" --seed 166296294 --csv "$env:TEM
 ```
 
 每次运行需指定新的日志文件。队列有 34 个角色和 11 条路线，每组独立种子。前 34 局每个角色各一局。`--first` 从 0 开始，`--updates` 控制每次渲染额外推进的逻辑帧数。省略 `--menu-slot1` 会跳过选档，仅用于诊断。报告核对角色、难度、种子、存档槽、解锁标记和目标击杀记录。将 `PILOT_ENGINE_LOG` 指向日志可让 MCP 的 `engine_report` 读取进度。
+
+托管期间，`log.txt` 的 `[PilotTrace]` 记录每帧的托管输入和每 90 帧的位置、生命、房间校验值。将 `PILOT_REFERENCE_LOG` 和 `PILOT_ENGINE_LOG` 分别指向两份日志，调用 MCP 的 `compare_inputs` 并传入相同的数字种子。起始角色、难度、主动道具、路线或启用帧不同时会报告起点不同。校验相符仅说明已记录的输入和采样状态一致。实机报告分列使用请求和游戏使用回调，未记录回调时无法确认消耗品是否生效。
 
 [目录生成器](test/catalog.py)从本地安装的 [External Item Descriptions](https://steamcommunity.com/sharedfiles/filedetails/?id=836319872) 英文描述提取效果标签。运行 `python test/catalog.py` 核对目录，加 `--write` 重新生成。游玩时无需安装该依赖。

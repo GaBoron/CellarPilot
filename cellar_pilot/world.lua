@@ -188,6 +188,8 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             local item = e:ToPickup()
             if state and variant==PickupVariant.PICKUP_COLLECTIBLE and item.SubType>0 then
                 state.pedestals[#state.pedestals+1]=item
+            elseif state then
+                state.loose=true
             end
             local rank, label = Strategy.pickup(item,state)
             if rank then
@@ -202,6 +204,11 @@ function World.scan(room, level, player, autoUse, p, route, progress)
                 or ((p.role.preserve or (state and state.lowGate)) and variant==PickupVariant.PICKUP_HEART) then
                 map.cells[Nav.index(map,e.Position.X,e.Position.Y)] = nil
             end
+        elseif kind==Entity.ENTITY_CONSTANT_STONE_SHOOTER or kind==Entity.ENTITY_STONEHEAD
+            or kind==Entity.ENTITY_BRIMSTONE_HEAD or kind==Entity.ENTITY_STONE_EYE then
+            -- Solid turret bodies cannot be cleared with tears. Their
+            -- projectiles are still tracked independently of the shooter.
+            map.cells[Nav.index(map,e.Position.X,e.Position.Y)]=nil
         elseif kind==Entity.ENTITY_WALL_HUGGER or kind==Entity.ENTITY_POKY then
             if (e.CollisionDamage or 1)>0 and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
                 local b=body(e)

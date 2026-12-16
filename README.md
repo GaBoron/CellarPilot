@@ -7,8 +7,9 @@
 1. 将 [cellar_pilot](cellar_pilot) 整个目录放入游戏安装目录的 `mods`，确认入口是 `mods/cellar_pilot/main.lua`。游戏内使用无需 Python。
 2. 在 Mods 菜单启用 **Cellar Pilot**，进入单人局后按 **F8** 开启托管，再按一次关闭。
 3. **F7** 在 `Auto` 和 `Fight` 之间切换。`Auto` 会拾取物品、使用钥匙、探索房间并尝试下层。`Fight` 清房后交还操作，下次战斗再接管。
-4. **F6** 切换道具托管。默认开启。出现 `+Items` 时可使用已支持的主动道具、卡牌、符文和已鉴定胶囊。在 `Auto` 下还可能主动花钱、放炸弹、献血、献祭或交易。关闭后仍会拾取免费被动道具、用钥匙和突围。只想托管移动和射击时，选 `Fight` 并关闭 `+Items`。
+4. **F6** 切换道具托管。默认开启。出现 `+Items` 时可使用主动道具、卡牌、符文和胶囊。在 `Auto` 下还可能试吃未知胶囊、主动花钱、放炸弹、献血、献祭或交易。关闭后仍会拾取免费被动道具、用钥匙和突围。只想托管移动和射击时，选 `Fight` 并关闭 `+Items`。
 5. **F9** 循环切换目标路线，屏幕下方显示当前选择。在贪婪模式中自动按 `Greed` 处理。
+6. **F10** 切换普通商店捐款机策略。每局默认 `Save`，持有至少 30 枚硬币时可能捐款。`Spend` 允许在购买高价值道具差少量钱时炸捐款机，会消耗已存款项。`Off` 跳过这两种操作。
 
 显示 `Manual travel` 时可以自己走动。需要手动选道具或走特殊路线时，建议先按 F8 关闭托管。显示 `Off - see log` 时，在游戏的 `log.txt` 中搜索 `[Cellar Pilot]`。
 
@@ -16,13 +17,13 @@
 
 被围时会比较不同方向的通路和落脚点。优先从缺口离开，利用受伤无敌时间或已生效的护盾穿过敌群。没有安全路线且红心与魂心合计超过一颗时，可能选择承受一次接触伤害。游魂、店主及其堕化形态不主动换血。出现 `Break out` 时正在突围，实际伤害可能超过预估。
 
-[效果表](cellar_pilot/effects.lua)记录单个道具能产生的多种效果。[使用决策](cellar_pilot/supplies.lua)根据局面比较它们，画面和日志会显示请求的物品编号与用途。
+[效果目录](cellar_pilot/catalog.lua)覆盖 721 件道具、188 件饰品、97 张卡牌及符文和 50 种胶囊效果。[拾取估值](cellar_pilot/valuation.lua)和[使用决策](cellar_pilot/supplies.lua)结合角色、当前装备、房间和资源判断收益。画面和日志会显示使用请求的物品编号与用途。危险效果、持续操纵和条件不明确的主动道具仍可能保留不用。
 
 - [蜘蛛屁股](https://isaac.huijiwiki.com/wiki/C171)和[死亡卡](https://isaac.huijiwiki.com/wiki/K14)都能造成全房伤害。能清掉同一批敌人时优先用可充能道具。打不死时再考虑减速、剩余血量和当前输出。
 - 清房后有能拿到的普通红心时先捡心。持有[回声室](https://isaac.huijiwiki.com/wiki/C700)时不直接使用卡牌、符文和胶囊，仍可用适配的复制道具。
-- [六面骰](https://isaac.huijiwiki.com/wiki/D6)只尝试重掷宝箱房或头目房里单个免费、非选项的低价值道具。需要充能时会优先寻找同房电池。任务道具、嗝屁猫套装、致盲诅咒和部分轮换底座会阻止自动重掷。
-- 自动模式只在空槽时主动拾取支持的主动道具和口袋物品。未知胶囊、金胶囊、未支持的主动效果和手动切换背包栏位留给玩家。兽线会特意保留愚者卡回程。
-- 免费底座、商店和重掷都看[游戏配置的即时收益](https://wofsauge.github.io/IsaacDocs/rep/ItemConfig_Item.html)。例如濒死时补魂心、进支线缺钥匙时给钥匙都会提高评分。复杂效果需要另写规则，尚未覆盖全部道具。
+- [六面骰](https://isaac.huijiwiki.com/wiki/D6)会检查宝箱房、头目房、天使房、隐藏房和商店的所有底座。高价值或受保护的道具、选项组、致盲诅咒和部分轮换底座会阻止自动重掷。需要充能时优先找同房电池。
+- 主动道具、饰品和口袋物品会与当前装备比较，明显更有用时可替换。兽线保留愚者卡回程。试吃[未知胶囊](https://isaac.huijiwiki.com/wiki/胶囊)仅限 Auto 路线前四层的普通房，要求角色有血量余量或正面转化效果。不会为试吃而读取未鉴定颜色的效果。
+- 对付[寄居骷髅](https://isaac.huijiwiki.com/wiki/实体/27)会等待开盖、间歇停火并尝试预先横移。打蜘蛛巢或凹槽里的敌人时寻找能射进去的站位。蓄力攻击会等对准再松开。爆炸泪弹落点太近时，即使一直移动也可能来不及离开。
 
 ## Boss 路线
 
@@ -44,6 +45,8 @@
 
 [角色判定](cellar_pilot/character.lua)结合当前角色、飞行、血量和已持有的效果。店主优先用硬币回血，伯大尼考虑魂心充能，夏娃有足够魂心时保留低红心状态。莉莉丝在高压战斗中尝试朋友盒。堕化以撒满栏后保守跳过普通底座。雅各和以扫共用控制器时尝试同步移动和射击，花费由主角色发起。暂未完整实现双人分离走位、堕化该隐的配方合成及全部角色的特殊操作。
 
+[堕化遗骸](https://isaac.huijiwiki.com/wiki/堕化遗骸)用灵魂的位置走位，尝试投掷和回收骨架。双实体角色需共用控制器，多人游戏会停用托管。
+
 ## 自动模式怎么选
 
 策略见 [strategy.lua](cellar_pilot/strategy.lua)。下表中的优先级是托管策略，链接指向灰机 Wiki 的游戏机制说明。
@@ -56,7 +59,8 @@
 | 上锁的箱子 | 给房门保留最后一把钥匙。[金钥匙](https://isaac.huijiwiki.com/wiki/钥匙圈)或[回形针](https://isaac.huijiwiki.com/wiki/T19)能免费开箱时可直接开。持有[充钱游戏](https://isaac.huijiwiki.com/wiki/C380)时不主动花硬币开锁。 |
 | 刺箱子、拟态箱子 | 持有[扁锉](https://isaac.huijiwiki.com/wiki/T151)才主动接触。 |
 | [隐藏房](https://isaac.huijiwiki.com/wiki/隐藏房)、超隐、红隐 | 在标准单格房读取楼层相邻房间数据，包括小地图未揭示的信息。有剩余炸弹且能撤离才尝试开墙。到究极隐藏房只隔一个空房时尝试红钥匙或碎裂的钥匙。 |
-| [诅咒房](https://isaac.huijiwiki.com/wiki/诅咒房)、[挑战房](https://isaac.huijiwiki.com/wiki/挑战房) | 估算刺门进出总伤害，飞行仍预留离开成本。挑战房要求门已开、血量和伤害足够。 |
+| [诅咒房](https://isaac.huijiwiki.com/wiki/诅咒房)、[挑战房](https://isaac.huijiwiki.com/wiki/挑战房) | 优先利用相邻隐藏房绕开刺门或血量限制。普通挑战房尝试补血，头目挑战房只在有即时回血手段且满足血量和伤害条件时尝试一次半心支付。 |
+| 火堆、便便和岩石 | 评估通路与奖励，清障或炸标记石。炸店主前会检查炸弹余量和附近的其他实体。 |
 | [献祭房](https://isaac.huijiwiki.com/wiki/献祭房) | 确认掉血再退开。普通路线最多主动尝试成功 3 次，Mega 最多 7 次。续局首层或本层曾手动进入献祭房时跳过。 |
 | [乞丐与献血机](https://isaac.huijiwiki.com/wiki/可互动实体) | 根据余钱、钥匙、炸弹、红心与受伤增益挑选。每个实体每层最多主动尝试一次，付费后撤开。 |
 | 商店、[恶魔房](https://isaac.huijiwiki.com/wiki/恶魔房)、[天使房](https://isaac.huijiwiki.com/wiki/天使房) | 商店优先救命、补钥匙和高价值被动。默认放弃前期首次恶魔房机会争取天使房。Dark 允许在生命有余量时购买高品质红心交易。 |
@@ -77,3 +81,16 @@ python test/play.py simulate '{"scenario":"floor","seed":1,"sample_every":30}'
 ```
 
 [MCP 服务](test/server.py) 通过标准输入输出运行，客户端会自动启动和关闭它。可通过环境变量 `PILOT_MODROOT` 指定已安装的 Mod 目录。模拟器执行 Mod 的 Lua 回调，模拟受限的房间布局、碰撞、移动和弹道。初始角色与路线组合检查只验证初始房间的输入。模拟种子控制测试场景的变化，不能推算实机整局通关率。
+
+### Windows 引擎测试
+
+[实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置，Steam 可能显示游戏中。它会备份原文件，临时关闭云存档、失焦暂停和声音，使用 1 号档本地副本，结束后恢复并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
+
+```powershell
+python test/windows_lab.py --allow-local-copy --menu-slot1 --seed 166296294 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:TEMP\pilot-run.log"
+python test/native.py "$env:TEMP\pilot-run.log" --seed 166296294 --csv "$env:TEMP\pilot-routes.csv"
+```
+
+每次运行需指定新的日志文件。队列有 34 个角色和 11 条路线，每组独立种子。前 34 局每个角色各一局。`--first` 从 0 开始，`--updates` 控制每次渲染额外推进的逻辑帧数。省略 `--menu-slot1` 会跳过选档，仅用于诊断。报告核对角色、难度、种子、存档槽、解锁标记和目标击杀记录。将 `PILOT_ENGINE_LOG` 指向日志可让 MCP 的 `engine_report` 读取进度。
+
+[目录生成器](test/catalog.py)从本地安装的 [External Item Descriptions](https://steamcommunity.com/sharedfiles/filedetails/?id=836319872) 英文描述提取效果标签。运行 `python test/catalog.py` 核对目录，加 `--write` 重新生成。游玩时无需安装该依赖。

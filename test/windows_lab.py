@@ -1,0 +1,295 @@
+"""Run explicitly authorized REPENTOGON diagnostics on a private Windows desktop.
+
+Requires psutil and pywin32. The desktop isolates display and input, not files.
+Do not open the game or the launcher during a run. No achievement or unlock
+state is manufactured here. A slot-zero bootstrap is not evidence of a clear
+with the same unlocks as the player's selected slot.
+"""
+import argparse
+import os
+import re
+import time
+import uuid
+import zipfile
+from contextlib import ExitStack
+from pathlib import Path
+
+import psutil
+import pythoncom
+import pywintypes
+import win32api
+import win32con
+import win32event
+import win32file
+import win32gui
+import win32job
+import win32process
+import win32service
+from win32com.shell import shell, shellcon
+
+import native
+
+HERE = Path(__file__).resolve().parent
+SOURCE = HERE.parent / "cellar_pilot"
+GAME = Path(os.environ.get("PILOT_GAME_ROOT",
+            r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth"))
+LAUNCHER = Path(os.environ.get("PILOT_LAUNCHER", r"C:\apps\REPENTOGONLauncher\REPENTOGONLauncher.exe"))
+SAVES = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PERSONAL, 0, 0)) / "My Games/Binding of Isaac Repentance+"
+MAIN = GAME / "mods/cellar_pilot/main.lua"
+OPTIONS = SAVES / "options.ini"
+ENGINE_LOG = SAVES / "log.txt"
+OFFLINE = SAVES / "Repentogon"
+SLOT = "rgon_steam_persistentgamedata1.dat"
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def parse(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-local-copy", action="store_true", required=True,
+                        help="authorize temporary offline settings and local copies of slot 1")
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--first", type=int, required=True, help="zero-based matrix offset")
+    parser.add_argument("--count", type=int, required=True)
+    parser.add_argument("--updates", type=int, required=True, help="extra engine updates per render (0..128)")
+    parser.add_argument("--seconds", type=int, required=True, help="wall-clock limit including startup")
+    parser.add_argument("--log", type=Path, required=True, help="new engine log outside game and save directories")
+    parser.add_argument("--audit", action="store_true", help="include read-only pickup audit")
+    parser.add_argument("--menu-slot1", action="store_true",
+                        help="select offline slot 1 through REPENTOGON and require its unlock state")
+    args = parser.parse_args(argv)
+    if not 0 <= args.first < args.first + args.count <= len(native.matrix(args.seed)):
+        parser.error("invalid matrix slice")
+    if not 0 <= args.updates <= 128 or args.seconds <= 0:
+        parser.error("invalid update count or time limit")
+    args.log = args.log.absolute()
+    return args
+
+
+def driver(args):
+    jobs = native.matrix(args.seed)[args.first:args.first + args.count]
+    queue = native.queue(jobs, args.updates).encode()
+    if args.menu_slot1:
+        queue += b"\nqueue.menuSlot1=true"
+    audit = b"local audit=nil"
+    if args.audit:
+        audit = b"local audit=(function()\n" + (HERE / "pickup_audit.lua").read_bytes() + b"\nend)()"
+    return b"\n".join((queue, audit, (HERE / "engine.lua").read_bytes()))
+
+
+def offline_settings(raw):
+    settings = dict(SteamCloud=0, PauseOnFocusLost=0, Fullscreen=0, MusicVolume="0.0000",
+                    SFXVolume="0.0000", WindowWidth=640, WindowHeight=360, MaxRenderScale=1)
+    for key, value in settings.items():
+        raw, n = re.subn(rb"(?im)^[ \t]*" + key.encode() + rb"[ \t]*=[^\r\n]*",
+                         f"{key}={value}".encode(), raw)
+        require(n == 1, f"Missing or duplicate option {key}")
+    return raw
+
+
+def check_path(path):
+    require(path.resolve() == path and path.is_absolute(), f"Unsafe path: {path}")
+    require(win32file.GetDriveType(path.anchor) == win32con.DRIVE_FIXED, f"Not a fixed drive: {path}")
+    if path.exists():
+        require(path.is_file() and path.stat().st_nlink == 1, f"Expected a regular file: {path}")
+
+
+def idle():
+    names = {"isaac-ng.exe", "repentogonlauncher.exe"}
+    require(not any((p.info["name"] or "").lower() in names for p in psutil.process_iter(["name"])),
+            "Isaac or REPENTOGON Launcher is already running")
+
+
+def preflight(log):
+    idle()
+    require(LAUNCHER.name.lower() == "repentogonlauncher.exe", "Unexpected launcher")
+    for path in (LAUNCHER, GAME / "isaac-ng.exe", OPTIONS, ENGINE_LOG, MAIN):
+        check_path(path)
+        require(path.is_file(), f"Missing {path}")
+    paths = (GAME / "Repentogon/savedatapath.txt").read_text(encoding="utf-8-sig")
+    for name, expected in (("Save Data", SAVES), ("Modding Data", GAME / "mods")):
+        require(any(Path(line.split(": ", 1)[1]) == expected for line in paths.splitlines()
+                    if line.startswith(f"{name} Path: ")), f"Unexpected {name} directory")
+    require(OFFLINE.is_dir(), "No REPENTOGON profile")
+    for folder in (OFFLINE, SAVES):
+        for pattern in ("*persistentgamedata*.dat", "*gamestate*.dat"):
+            require(not any(folder.glob(pattern)), f"Existing local save in {folder}")
+    for src in SOURCE.glob("*.lua"):
+        installed = MAIN.parent / src.name
+        require(installed.read_text(encoding="utf-8") == src.read_text(encoding="utf-8"),
+                f"Installed mod differs from source: {src.name}")
+    override = os.environ.get("PILOT_CLOUD_SAVE")
+    candidates = [Path(override)] if override else list((GAME.parents[2] / "userdata").glob(f"*/250900/remote/{SLOT}"))
+    require(len(candidates) == 1, "Set PILOT_CLOUD_SAVE to the correct Steam slot 1 file")
+    cloud = candidates[0]
+    check_path(cloud)
+    require(cloud.parts[-3:] == ("250900", "remote", SLOT) and cloud.stat().st_size > 0,
+            "Invalid Steam source")
+    check_path(log)
+    require(log.parent.is_dir() and not log.exists() and ":" not in log.name, "Choose a new log file")
+    for root in (GAME, SAVES.parent, LAUNCHER.parent, cloud.parents[3]):
+        require(not log.is_relative_to(root), f"Log would overlap protected directory: {root}")
+    return cloud
+
+
+def tracked():
+    files = {MAIN, GAME / "Repentogon/repentogon.log", LAUNCHER.parent / "launcher.log",
+             SAVES.parent / "repentogon_launcher.ini"}
+    files.update(SAVES.glob("*"))
+    for folder in (GAME / "data", OFFLINE, SAVES / "save_backups"):
+        files.update(folder.rglob("*"))
+    return {f for f in files if f.is_file()}
+
+
+def recycle(paths):
+    # Windows 8+ FOFX_RECYCLEONDELETE, absent from some pywin32 builds.
+    op = pythoncom.CoCreateInstance(shell.CLSID_FileOperation, None, pythoncom.CLSCTX_INPROC_SERVER,
+                                   shell.IID_IFileOperation)
+    op.SetOperationFlags(0x00080000 | shellcon.FOF_ALLOWUNDO | shellcon.FOF_NO_UI | shellcon.FOFX_EARLYFAILURE)
+    for path in paths:
+        check_path(path)
+        item = shell.SHCreateItemFromParsingName(str(path), None, shell.IID_IShellItem)
+        op.DeleteItem(item, None)
+    op.PerformOperations()
+    require(not op.GetAnyOperationsAborted() and not any(p.exists() for p in paths),
+            f"Recycle failed. Check {paths}")
+
+
+def restore(before, archive):
+    idle()
+    errors = []
+    for path, original in before.items():
+        try:
+            check_path(path)
+            if not path.exists() or path.read_bytes() != original:
+                path.write_bytes(original)
+            require(path.read_bytes() == original, f"Restore mismatch: {path}")
+        except (OSError, RuntimeError) as exc:
+            errors.append(str(exc))
+    require(not errors, f"Recovery required from {archive}: {errors}")
+    disposable = []
+    for path in tracked() - before.keys():
+        if (path.is_relative_to(SAVES) or path.is_relative_to(GAME / "data")) and re.fullmatch(
+                r"(?i)(?:\d{8}\.)?rgon_persistentgamedata[123]\.dat|savesyncstatus\.json|"
+                r"(?:ex_)?(?:local_)?gamestate[123]\.(?:dat|json)|save[123]\.dat", path.name):
+            disposable.append(path)
+        else:
+            print("Unrecognized new file left in place:", path, flush=True)
+    recycle([*disposable, archive])
+
+
+def monitor(job, output, seconds, previous):
+    deadline = time.monotonic() + seconds
+    offset, tail = 0, b""
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        running = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)
+        if ENGINE_LOG.exists() and ENGINE_LOG.stat().st_mtime_ns != previous:
+            with ENGINE_LOG.open("rb") as src:
+                src.seek(offset)
+                data = src.read()
+                offset = src.tell()
+            output.write(data)
+            output.flush()
+            lines = (tail + data).split(b"\n")
+            tail = lines.pop()
+            for line in lines:
+                if any(s in line for s in (b"from Steam Cloud", b"to Steam Cloud", b"SteamCloud!")):
+                    raise RuntimeError("Cloud access detected")
+                if re.search(rb"\[PilotLab\] (?:bootstrap|menu|profile|audit|begin|loadout|boss|result|abort|finish)", line):
+                    print(line.decode("utf-8", "replace").strip(), flush=True)
+                if b"[PilotLab] abort" in line or b"Lua Error" in line or b"Error in mod" in line:
+                    raise RuntimeError(line.decode("utf-8", "replace"))
+                if b"[PilotLab] finish" in line:
+                    return
+        require(running, "Engine exited before completing the queue")
+    raise TimeoutError("Engine time limit reached. Partial log preserved.")
+
+
+def stop_job(desktop, job):
+    try:
+        owned = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)
+        for hwnd in desktop.EnumDesktopWindows():
+            if win32process.GetWindowThreadProcessId(hwnd)[1] in owned and win32gui.IsWindowVisible(hwnd):
+                win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+        for _ in range(30):
+            if not win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList):
+                return
+            time.sleep(0.2)
+    except pywintypes.error:
+        pass
+    win32job.TerminateJobObject(job, 0)
+    time.sleep(1)
+
+
+def run_private(output, seconds, previous, menu_slot1=False):
+    name = "Pilot" + uuid.uuid4().hex
+    with ExitStack() as stack:
+        desktop = win32service.CreateDesktop(name, 0, 0x1ff, None)
+        stack.callback(desktop.CloseDesktop)
+        job = win32job.CreateJobObject(None, name)
+        stack.callback(job.Close)
+        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+        info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+        startup = win32process.STARTUPINFO()
+        startup.lpDesktop = "winsta0\\" + name
+        startup.dwFlags = win32con.STARTF_USESHOWWINDOW
+        startup.wShowWindow = win32con.SW_HIDE
+        command = f'"{LAUNCHER}" --isaac="{GAME}\\isaac-ng.exe"'
+        if not menu_slot1:
+            command += " --set-stage=1"
+        proc, thread, _, _ = win32process.CreateProcess(
+            str(LAUNCHER), command, None, None, False, win32con.CREATE_SUSPENDED, None, str(LAUNCHER.parent), startup)
+        stack.callback(proc.Close)
+        stack.callback(thread.Close)
+        try:
+            win32job.AssignProcessToJobObject(job, proc)
+        except BaseException:
+            win32api.TerminateProcess(proc, 1)
+            raise
+        stack.callback(stop_job, desktop, job)
+        win32process.ResumeThread(thread)
+        monitor(job, output, seconds, previous)
+
+
+def main(args):
+    mutex = win32event.CreateMutex(None, False, "Local\\CellarPilotLab")
+    require(win32api.GetLastError() != 183, "Another lab is active")
+    cloud = preflight(args.log)
+    script = driver(args)
+    remote = {f: f.read_bytes() for f in cloud.parent.glob("*.dat")}
+    before = {}
+    for path in (MAIN, OPTIONS, *tracked()):
+        check_path(path)
+        before[path] = path.read_bytes()
+    cfg = offline_settings(before[OPTIONS])
+    archive = args.log.with_name(args.log.name + ".rollback.zip")
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path, data in before.items():
+            bundle.writestr(path.drive[0] + "/" + path.relative_to(path.anchor).as_posix(), data)
+    print("Rollback archive:", archive, flush=True)
+    with args.log.open("xb") as output:
+        idle()
+        previous = ENGINE_LOG.stat().st_mtime_ns
+        try:
+            OPTIONS.write_bytes(cfg)
+            require(OPTIONS.read_bytes() == cfg, "Could not verify offline mode")
+            for slot in ((1,) if args.menu_slot1 else (1, 3)):
+                with (OFFLINE / f"rgon_persistentgamedata{slot}.dat").open("xb") as copy:
+                    copy.write(remote[cloud])
+            MAIN.write_bytes(before[MAIN] + b"\n" + script)
+            run_private(output, args.seconds, previous, args.menu_slot1)
+        finally:
+            restore(before, archive)
+            require(remote == {f: f.read_bytes() for f in cloud.parent.glob("*.dat")},
+                    "Steam data changed during run. No cloud files restored or overwritten.")
+            print("Recovered original files and verified unchanged Steam data.", flush=True)
+            mutex.Close()
+
+
+if __name__ == "__main__":
+    main(parse())

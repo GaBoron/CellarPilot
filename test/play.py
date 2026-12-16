@@ -14,14 +14,15 @@ async def main():
     params = StdioServerParameters(command=sys.executable,
                                    args=[str(Path(__file__).with_name("server.py"))],
                                    env={k: v for k, v in os.environ.items()
-                                        if k in ("PYTHONPATH", "ISAAC_ENUMS", "PILOT_MODROOT", "PYTHONDONTWRITEBYTECODE")})
+                                        if k in ("PYTHONPATH", "ISAAC_ENUMS", "PILOT_MODROOT", "PILOT_ENGINE_LOG",
+                                                 "PYTHONDONTWRITEBYTECODE")})
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
             checks = ["check_controls", "check_decisions", "check_supplies", "check_routes", "check_field",
-                      "check_attacks"]
-            assert set(names) == {"simulate", "benchmark", *checks}
+                      "check_attacks", "check_pickups", "check_catalog", "check_forgotten"]
+            assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", *checks}
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap", "crowd"]
             if len(sys.argv) > 1:

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from lupa.lua53 import LuaRuntime
 from mcp.server.fastmcp import FastMCP
+import native
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENUMS = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\resources\scripts\enums.lua")
@@ -60,6 +61,19 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
 
 
 @mcp.tool()
+def engine_matrix(seed: int) -> dict[str, Any]:
+    """Build the exact queue for a deterministic 34 × 11 engine run."""
+    jobs = native.matrix(seed)
+    return {"seed": seed, "count": len(jobs), "queue": native.queue(jobs)}
+
+
+@mcp.tool()
+def engine_report(seed: int) -> dict[str, Any]:
+    """Read isolated REPENTOGON results from the configured engine log."""
+    return native.report(os.environ["PILOT_ENGINE_LOG"], seed)
+
+
+@mcp.tool()
 def check_decisions() -> dict[str, Any]:
     """Check which pickup is actually touched under different inventory and room conditions."""
     return dict(load_game().decisions().items())
@@ -69,6 +83,24 @@ def check_decisions() -> dict[str, Any]:
 def check_supplies() -> dict[str, Any]:
     """Verify item, card, rune and pill choices and the resulting one-frame inputs."""
     return dict(load_game().supplies().items())
+
+
+@mcp.tool()
+def check_catalog() -> dict[str, Any]:
+    """Verify every standard inventory ID and key effect distinctions."""
+    return dict(load_game().catalog().items())
+
+
+@mcp.tool()
+def check_pickups() -> dict[str, Any]:
+    """Check pickup and equipment decisions with actual directional inputs."""
+    return dict(load_game().pickups().items())
+
+
+@mcp.tool()
+def check_forgotten() -> dict[str, Any]:
+    """Check skeleton throws, recovery and shared-controller ownership."""
+    return dict(load_game().forgotten().items())
 
 
 @mcp.tool()

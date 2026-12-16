@@ -27,7 +27,7 @@ function Nav.reachable(map, p)
         head = head + 1
         local node = seen[i]
         for _, j in ipairs(node.cell.links) do
-            if not seen[j] then
+            if map.cells[j] and not seen[j] then
                 seen[j] = {steps=node.steps+1, first=node.first or map.cells[j], cell=map.cells[j]}
                 queue[#queue+1] = j
             end
@@ -57,7 +57,7 @@ end
 
 -- Search the observed room graph for the nearest unexplored branch.
 -- Entering a large room through different cells still uses its SafeGridIndex.
-function Nav.chooseDoor(graph, current, doors)
+function Nav.chooseDoor(graph, current, doors, hasKey)
     graph[current] = doors
     local visited = {[current]=true}
     local queue = {{id=current, depth=0}}
@@ -68,7 +68,8 @@ function Nav.chooseDoor(graph, current, doors)
         head = head + 1
         for _, door in ipairs(graph[entry.id]) do
             local id = door.id
-            if not visited[id] then
+            -- Keep locked branches in memory when a key is found elsewhere.
+            if not visited[id] and (not door.locked or hasKey) then
                 local first = entry.first or door
                 if graph[id] then
                     visited[id] = true

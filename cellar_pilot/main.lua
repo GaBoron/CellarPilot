@@ -5,11 +5,11 @@ local World = include("world")
 local game = Game()
 local enabled, combatOnly, running = false, false, false
 local graph, skipped, goalKey, since, bestDistance, fight
-local held, pressed, owner
+local held, pressed, owner, chargeFrames
 local status, noticeUntil = "", 0
 
 local function release()
-    held, pressed, owner = {}, {}, nil
+    held, pressed, owner, chargeFrames = {}, {}, nil, 0
 end
 
 local function enterRoom()
@@ -31,7 +31,7 @@ local function log(message)
     Isaac.DebugString("[Cellar Pilot] "..message)
 end
 
-local function selectGoal(map, seen, goals, doors, id, frame)
+local function selectGoal(map, seen, goals, doors, id, frame, hasKey)
     local best, score = nil, math.huge
     local function reachable(g)
         if (skipped[g.key] or 0) > frame then return nil end
@@ -48,7 +48,7 @@ local function selectGoal(map, seen, goals, doors, id, frame)
     for _, door in ipairs(doors) do
         if reachable(door) then available[#available+1] = door end
     end
-    local route = Nav.chooseDoor(graph,id,available)
+    local route = Nav.chooseDoor(graph,id,available,hasKey)
     return best or route
 end
 
@@ -75,19 +75,34 @@ local function update()
     local player = Isaac.GetPlayer(0)
     if player:IsDead() or not player.ControlsEnabled then return release() end
     local room, level = game:GetRoom(), game:GetLevel()
+    if combatOnly and room:IsClear() then
+        status = "Manual travel"
+        return release()
+    end
     local frame = game:GetFrameCount()
     local p = World.player(player)
     local map, enemies, threats, goals, doors = World.scan(room,level,player)
     local seen = Nav.reachable(map,p)
     local goal
-    if room:IsClear() and #enemies == 0 then
-        if combatOnly then
-            status = "Manual travel"
-            return release()
+    if room:IsClear() then
+        local hasKey = player:GetNumKeys() > 0 or player:HasGoldenKey()
+        goal = selectGoal(map,seen,goals,doors,level:GetCurrentRoomDesc().SafeGridIndex,frame,hasKey)
+        -- Some hazards remain active indefinitely after the doors open.
+        -- Avoid them on the way out without treating them as combat targets.
+        enemies = {}
+        if goal and goal.collect and #map.exits > 0 then
+            for _, exit in ipairs(map.exits) do
+                map.cells[Nav.index(map,exit.x,exit.y)] = nil
+            end
+            seen = Nav.reachable(map,p)
+            if not seen[Nav.index(map,goal.x,goal.y)] then
+                skipped[goal.key] = frame+300
+                return release()
+            end
         end
-        goal = selectGoal(map,seen,goals,doors,level:GetCurrentRoomDesc().SafeGridIndex,frame)
         if goal then
-            local distance = math.sqrt((goal.x-p.x)^2+(goal.y-p.y)^2)
+            local node = seen[Nav.index(map,goal.x,goal.y)]
+            local distance = node.steps*40+math.sqrt((goal.x-p.x)^2+(goal.y-p.y)^2)
             if goal.key ~= goalKey or distance < bestDistance-10 then
                 goalKey, bestDistance, since = goal.key, distance, frame
             elseif frame-since > 100 then
@@ -105,17 +120,21 @@ local function update()
             end
         else
             status = "Manual travel"
-            if #threats == 0 then return release() end
+            return release()
         end
     else
         status = "Combat"
     end
     local mx,my,sx,sy = Combat.plan(map,seen,p,enemies,threats,goal,fight)
-    if player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
+    if (sx ~= 0 or sy ~= 0) and (player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
         or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
-        or player:HasWeaponType(WeaponType.WEAPON_MONSTROS_LUNGS) then
+        or player:HasWeaponType(WeaponType.WEAPON_MONSTROS_LUNGS)) then
+        -- Start a full charge when a target appears, independent of room age.
         local cycle = math.max(16,math.ceil((player.MaxFireDelay+1)*3.2)+2)
-        if frame % cycle < 2 then sx,sy = 0,0 end
+        if chargeFrames >= cycle-2 then sx,sy = 0,0 end
+        chargeFrames = (chargeFrames+1) % cycle
+    else
+        chargeFrames = 0
     end
     drive(mx,my,sx,sy,player)
 end

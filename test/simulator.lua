@@ -1,6 +1,7 @@
 -- Minimal host for the actual mod callbacks. Positions are world pixels.
 local api, cb, game, room, level = {}, {}, {}, {}, {}
 local player, entities, rocks, tick, hotkey, paused, count, clear, status, door, exit
+local roomId, connections, keys
 local function vec(x,y) return {X=x,Y=y} end
 local function distance(a,b)
     return math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)
@@ -34,7 +35,7 @@ function game:GetLevel() return level end
 function game:GetNumPlayers() return count end
 function game:GetFrameCount() return tick end
 function game:IsPaused() return paused end
-function level:GetCurrentRoomDesc() return {SafeGridIndex=1} end
+function level:GetCurrentRoomDesc() return {SafeGridIndex=roomId} end
 function level:GetRoomByIdx(i) return {SafeGridIndex=i} end
 function room:GetGridWidth() return 15 end
 function room:GetGridSize() return 135 end
@@ -50,6 +51,7 @@ end
 function room:IsClear() return clear end
 function room:GetType() return exit and RoomType.ROOM_BOSS or RoomType.ROOM_DEFAULT end
 function room:GetDoor(slot)
+    if connections then return connections[roomId][slot] end
     if door and slot==2 then
         return {Position=vec(560,160),TargetRoomType=1,TargetRoomIndex=2,IsOpen=function() return true end}
     end
@@ -59,11 +61,14 @@ local C, A = ModCallbacks, ButtonAction
 local function init()
     tick,hotkey,paused,count,clear,status,door,exit = 0,nil,false,1,false,"",false,false
     entities, rocks = {}, {}
+    roomId,connections,keys=1,nil,0
     player = entity(1,80,160,10)
     player.ControlsEnabled,player.MoveSpeed,player.ShotSpeed,player.TearRange=true,1,1,260
     function player:IsDead() return false end
     function player:HasWeaponType() return false end
     function player:GetNumCoins() return 0 end
+    function player:GetNumKeys() return keys end
+    function player:HasGoldenKey() return false end
     cb[C.MC_POST_GAME_STARTED]()
 end
 local function step(key)
@@ -83,12 +88,54 @@ function api.check()
     paused=true
     assert(input(0)==nil)
     paused=false
+    player.ControlsEnabled=false
+    step()
+    assert(input(A.ACTION_LEFT)==nil)
+    player.ControlsEnabled=true
+    door,clear=true,true
+    step(Keyboard.KEY_F7)
+    assert(input(A.ACTION_RIGHT)==nil)
+    clear=false
+    local enemy=entity(10,300,160,12)
+    enemy.HitPoints=5
+    entities={enemy}
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT,player,InputHook.IS_ACTION_TRIGGERED)==true)
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT,player,InputHook.IS_ACTION_TRIGGERED)==false)
+    assert(input(A.ACTION_SHOOTRIGHT,player,InputHook.IS_ACTION_PRESSED)==true)
+    cb[C.MC_POST_NEW_LEVEL]()
+    assert(input(A.ACTION_SHOOTRIGHT)==nil)
+    player.MaxFireDelay=9
+    function player:HasWeaponType(kind) return kind==WeaponType.WEAPON_BRIMSTONE end
+    for _=1,32 do
+        step()
+        assert(input(A.ACTION_SHOOTRIGHT)==1)
+    end
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT)==0)
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT)==0)
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT)==1)
+    door,clear=false,true
+    entities={entity(EntityType.ENTITY_FIREPLACE,400,200,15)}
+    step(Keyboard.KEY_F7)
+    assert(input(A.ACTION_RIGHT)==nil, "manual travel should release input near fires")
     step(Keyboard.KEY_F8)
     assert(input(0)==nil)
     count=2
     step(Keyboard.KEY_F8)
     assert(input(0)==nil)
-    return {controls="pass"}
+    count=1
+    step()
+    assert(input(0)==nil)
+    door,entities=true,{}
+    step(Keyboard.KEY_F8)
+    assert(input(A.ACTION_RIGHT)==1)
+    cb[C.MC_PRE_GAME_EXIT]()
+    assert(input(A.ACTION_RIGHT)==nil)
+    return {controls="pass",charge="pass",handoff="pass"}
 end
 
 local function blocked(x,y)
@@ -110,6 +157,37 @@ local function move(radius)
     if fits(p.X+v.X,p.Y) then p.X=p.X+v.X else v.X=0 end
     if fits(p.X,p.Y+v.Y) then p.Y=p.Y+v.Y else v.Y=0 end
 end
+local function pickup(variant,x,y,seed)
+    local item=entity(EntityType.ENTITY_PICKUP,x,y,8)
+    item.Variant,item.SubType,item.Price,item.InitSeed=variant,1,0,seed
+    function item:ToPickup() return self end
+    function item:IsShopItem() return self.Price~=0 end
+    return item
+end
+
+-- The key is one room beyond a locked treasure branch. The player must
+-- remember it, backtrack, collect the reward, then return to the boss door.
+local function floorLayout(rotation)
+    connections={{},{},{},{}}
+    local function connect(from,to,slot,kind)
+        local x,y=({0,280,560,280})[slot+1],({160,0,160,320})[slot+1]
+        local d={Position=vec(x,y),TargetRoomType=kind,TargetRoomIndex=to,
+            locked=kind==RoomType.ROOM_TREASURE}
+        function d:IsOpen() return not self.locked end
+        function d:IsLocked() return self.locked end
+        connections[from][slot]=d
+    end
+    local function pair(from,to,slot,kind)
+        connect(from,to,(slot+rotation)%4,kind)
+        connect(to,from,(slot+rotation+2)%4,RoomType.ROOM_DEFAULT)
+    end
+    pair(1,2,2,RoomType.ROOM_DEFAULT)
+    pair(1,3,1,RoomType.ROOM_TREASURE)
+    pair(2,4,2,RoomType.ROOM_BOSS)
+    clear=true
+    player.Position=vec(280,160)
+end
+
 function api.run(mode,seed,limit,interval)
     init()
     math.randomseed(seed)
@@ -118,19 +196,18 @@ function api.run(mode,seed,limit,interval)
     local boss = mode=="boss"
     local moving = mode=="strafe"
     local volley = mode=="volley"
-    local complex = moving or volley
+    local floor = mode=="floor"
+    local complex = moving or volley or floor
     if complex then
         player.MoveSpeed=math.random(85,145)/100
         player.TearRange=math.random(180,310)
     end
-    local foes = route and 0 or ((mode=="crossfire" or moving) and 2 or 1)
-    local coin
+    local foes = (route or floor) and 0 or ((mode=="crossfire" or moving) and 2 or 1)
+    local coin,unlocked,reward,bossLoot
+    if floor then floorLayout(seed%4) end
     if route then
         door,clear=true,true
-        coin=entity(5,200,math.random(1,7)*40,8)
-        coin.Variant,coin.Price,coin.InitSeed=PickupVariant.PICKUP_COIN,0,1
-        function coin:ToPickup() return self end
-        function coin:IsShopItem() return false end
+        coin=pickup(PickupVariant.PICKUP_COIN,200,math.random(1,7)*40,1)
         entities[1]=coin
     end
     if mode=="pillars" or mode=="maze" or volley then
@@ -145,19 +222,66 @@ function api.run(mode,seed,limit,interval)
     local p=player.Position
     local function finish(result)
         return {result=result,seed=seed,frames=tick,hits=hits,foes=foes,
-            x=math.floor(p.X),y=math.floor(p.Y),status=status},trace
+            x=math.floor(p.X),y=math.floor(p.Y),status=status,room=roomId},trace
     end
     local function hit()
         if tick-lastHit>30 then hits,lastHit=hits+1,tick end
     end
+    local function travel()
+        for i=#entities,1,-1 do
+            local item=entities[i]
+            if item.Type==EntityType.ENTITY_PICKUP and distance(item.Position,p)<20 then
+                if item.Price~=0 then return "bought item" end
+                if item.Variant==PickupVariant.PICKUP_KEY then keys=1 else reward=true end
+                table.remove(entities,i)
+            end
+        end
+        for _,d in pairs(connections[roomId]) do
+            if distance(p,d.Position)<36 then
+                if d.locked then
+                    if keys==0 then return "locked" end
+                    keys,unlocked,d.locked=0,true,false
+                end
+                roomId=d.TargetRoomIndex
+                entities,tears={},{}
+                p.X,p.Y=520-d.Position.X*6/7,280-d.Position.Y*0.75
+                player.Velocity=vec(0,0)
+                if roomId==2 and keys==0 and not unlocked then
+                    entities[1]=pickup(PickupVariant.PICKUP_KEY,280,160,2)
+                elseif roomId==3 and not reward then
+                    entities[1]=pickup(PickupVariant.PICKUP_COIN,360,200,3)
+                    entities[2]=pickup(PickupVariant.PICKUP_COIN,280,160,4)
+                    entities[2].Price=5
+                elseif roomId==4 then
+                    if not reward then return "missed treasure" end
+                    boss,clear,foes=true,false,1
+                    entities[1]=entity(10,math.random(200,360),math.random(120,200),24)
+                    entities[1].HitPoints=12
+                end
+                cb[C.MC_POST_NEW_ROOM]()
+                assert(input(0)==nil)
+                break
+            end
+        end
+    end
     for frame=1,limit do
         step(frame==1 and Keyboard.KEY_F8 or nil)
         move(complex and player.Size)
+        if floor and clear and not exit then
+            local failure=travel()
+            if failure then return finish(failure) end
+        end
         if coin and distance(coin.Position,p)<20 then entities,coin={},nil end
         if door and p.X>524 and math.abs(p.Y-160)<18 then
             return finish(coin and "missed coin" or "win")
         end
-        if exit and distance(p,vec(280,160))<20 then return finish("win") end
+        if bossLoot and distance(p,bossLoot.Position)<20 then
+            table.remove(entities,1)
+            bossLoot=nil
+        end
+        if exit and distance(p,vec(280,160))<20 then
+            return finish(bossLoot and "missed boss loot" or "win")
+        end
         local sx,sy=axis(5,4),axis(7,6)
         if (sx~=0 or sy~=0) and tick-lastShot>=10 then
             local drift=complex and 0.5 or 0
@@ -192,6 +316,12 @@ function api.run(mode,seed,limit,interval)
                     if foes==0 then
                         if not boss then return finish("win") end
                         clear,exit=true,true
+                        if floor then
+                            local x=p.X>280 and 120 or 440
+                            local y=p.Y>160 and 80 or 240
+                            bossLoot=pickup(PickupVariant.PICKUP_COIN,x,y,5)
+                            table.insert(entities,1,bossLoot)
+                        end
                     end
                 else
                     if d<10+e.Size then hit() end
@@ -226,7 +356,7 @@ function api.run(mode,seed,limit,interval)
             local foe=entities[1]
             local target=foe and foe.Type==10 and string.format(" enemy=(%.0f,%.0f) hp=%d",
                 foe.Position.X,foe.Position.Y,foe.HitPoints) or ""
-            trace[#trace+1]=string.format("%d %s (%d,%d) hp=%d aim=%d,%d%s",frame,status,
+            trace[#trace+1]=string.format("%d room=%d %s (%d,%d) hp=%d aim=%d,%d%s",frame,roomId,status,
                 math.floor(p.X),math.floor(p.Y),6-hits,sx,sy,target)
         end
     end

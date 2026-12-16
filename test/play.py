@@ -20,16 +20,22 @@ async def main():
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
             assert set(names) == {"simulate", "benchmark", "check_controls"}
-            cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze", "strafe", "volley"]
+            cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze", "strafe", "volley", "floor"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:
                 tasks = [("check_controls", {})] + [("benchmark", {"scenario": s}) for s in cases]
+            failures = []
             for name, arguments in tasks:
                 reply = await session.call_tool(name, arguments)
                 if reply.isError:
                     raise RuntimeError(reply.content[0].text)
-                print(json.dumps(reply.structuredContent, ensure_ascii=False) if reply.structuredContent is not None else reply.content[0].text, flush=True)
+                result = reply.structuredContent or json.loads(reply.content[0].text)
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+                if name == "benchmark" and result["failed"]:
+                    failures.append(arguments["scenario"])
+    if failures and len(sys.argv) == 1:
+        raise SystemExit("Failed default benchmarks: " + ", ".join(failures))
 
 
 if __name__ == "__main__":

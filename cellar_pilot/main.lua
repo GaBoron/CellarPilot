@@ -46,12 +46,14 @@ end
 
 local function selectGoal(map, seen, goals, doors, id, frame, state)
     local best, steps = nil, math.huge
+    local available = {}
     local function reachable(g)
         if (skipped[g.key] or 0) > frame then return nil end
         return seen[Nav.index(map,g.x,g.y)]
     end
     for _, g in ipairs(goals) do
         local node = reachable(g)
+        if node and not g.collect then available.exit=true end
         if node and g.variant==PickupVariant.PICKUP_HEART and
             (g.sub==HeartSubType.HEART_FULL or g.sub==HeartSubType.HEART_HALF
                 or g.sub==HeartSubType.HEART_DOUBLEPACK or g.sub==HeartSubType.HEART_SCARED) then
@@ -61,7 +63,6 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
             best, steps = g, node.steps
         end
     end
-    local available = {}
     for _, door in ipairs(doors) do
         if reachable(door) then available[#available+1] = door end
     end
@@ -70,7 +71,7 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
         graph.mirror=graph.mirror or {}
         rooms=graph.mirror
     end
-    available.exit=best and not best.collect
+    available.busy=best and best.collect
     local route,tier,detour = Nav.chooseDoor(rooms,id,available,state)
     if route and (tier<0 or detour) and (not best or not best.collect) then return route end
     if not best and not route and state.room~=RoomType.ROOM_DEFAULT and state.room~=RoomType.ROOM_BOSS then
@@ -203,6 +204,7 @@ local function update()
                 return release()
             end
         end
+        goal=Nav.trapdoor(map,seen,p,goal,fight,frame)
         if goal then
             local node = seen[Nav.index(map,goal.x,goal.y)]
             local distance = node.steps*40+math.sqrt((goal.x-p.x)^2+(goal.y-p.y)^2)
@@ -234,9 +236,21 @@ local function update()
                 end
             end
         else
+            if map.nearBomb or p.incoming or map.pursued then
+                status="Dodge"
+                local mx,my=Combat.plan(map,seen,p,{},threats,nil,fight)
+                return drive(mx,my,0,0,player)
+            end
             status = Routes.blocked(state)
             if fight.reported~=status then
-                log(state.route.." stage "..state.stage.." room "..state.index.." HP "..p.hp.." / "..status)
+                local hints={}
+                for _,d in ipairs(doors) do
+                    local why=d.locked and "locked" or not seen[Nav.index(map,d.x,d.y)] and "blocked"
+                        or (skipped[d.key] or 0)>frame and "retry" or "open"
+                    hints[#hints+1]=d.label.."@"..d.id.." "..why
+                end
+                log(state.route.." stage "..state.stage.." room "..state.index.." HP "..p.hp.." / "..status
+                    .." / doors "..table.concat(hints,", "))
                 fight.reported=status
             end
             return release()

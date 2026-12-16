@@ -37,6 +37,89 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
     charge(W.WEAPON_KNIFE,false,false)
     charge(W.WEAPON_BRIMSTONE,true,true)
 
+    local function boss(kind,size,x,y)
+        local p,items=setup()
+        local e=entity(kind,x,y,size)
+        e.boss,e.HitPoints,e.InitSeed=true,150,700
+        function e:IsActiveEnemy() return true end
+        function e:GetSprite() return self end
+        function e:GetAnimation() return self.animation end
+        function e:GetFrame() return self.frame end
+        function e:ToNPC() return self end
+        items[1]=e
+        return p,e
+    end
+
+    -- Aim at the player's position at launch, not at the beginning of
+    -- the warning. Moving after launch alone is too late from a standstill.
+    local function rush(kind,animation,px,py,dx,dy,speed,warning)
+        local p,e=boss(kind,kind==EntityType.ENTITY_DINGLE and 26 or 16,px-160*dx,py-160*dy)
+        p.Position=vec(px,py)
+        local gap=math.huge
+        for i=1,warning+math.ceil(205/speed) do
+            if i==warning+1 then
+                local scale=speed/distance(p.Position,e.Position)
+                e.Velocity=vec((p.Position.X-e.Position.X)*scale,(p.Position.Y-e.Position.Y)*scale)
+            end
+            e.animation=i<=warning and "BeforeSlide" or animation
+            e.frame=i<=warning and i-1 or i-warning-1
+            step(i==1 and Keyboard.KEY_F8 or nil)
+            move(p.Size)
+            e.Position.X=e.Position.X+e.Velocity.X
+            e.Position.Y=e.Position.Y+e.Velocity.Y
+            gap=math.min(gap,distance(p.Position,e.Position)-p.Size-e.Size)
+        end
+        assert(gap>0,animation.." contact "..gap.." at "..px..","..py)
+        return gap
+    end
+    local corner=11*math.pi/8
+    local rushGap=math.min(
+        rush(EntityType.ENTITY_DINGLE,"Slide",340,160,1,0,12,13),
+        rush(EntityType.ENTITY_DINGLE,"Slide",220,43,-1,0,12,13),
+        rush(EntityType.ENTITY_DINGLE,"Slide",280,240,0,1,12,13),
+        rush(EntityType.ENTITY_DINGLE,"Slide",75,40,math.cos(corner),math.sin(corner),12,13),
+        rush(EntityType.ENTITY_LARRYJR,"WalkHeadUp",280,80,0,-1,4,0))
+
+    -- Unlike a straight dash, the detached twin keeps correcting course.
+    do
+        local p,e=boss(EntityType.ENTITY_GEMINI,16,180,160)
+        p.Position=vec(300,160)
+        e.Variant,e.animation=10,"Walk02"
+        for i=1,100 do
+            local scale=5/distance(p.Position,e.Position)
+            e.Velocity.X=e.Velocity.X*0.9+(p.Position.X-e.Position.X)*scale*0.1
+            e.Velocity.Y=e.Velocity.Y*0.9+(p.Position.Y-e.Position.Y)*scale*0.1
+            e.frame=i
+            step(i==1 and Keyboard.KEY_F8 or nil)
+            move(p.Size)
+            e.Position.X=e.Position.X+e.Velocity.X
+            e.Position.Y=e.Position.Y+e.Velocity.Y
+            assert(distance(p.Position,e.Position)>p.Size+e.Size,"caught by pursuing twin")
+        end
+    end
+
+    -- An airborne boss may be untargetable, but the player must keep
+    -- moving before the landing point is locked.
+    do
+        local p,e=boss(EntityType.ENTITY_MONSTRO,28,130,160)
+        p.Position=vec(280,160)
+        e.animation,e.State="JumpUp",NpcState.STATE_JUMP
+        function e:IsVulnerableEnemy() return self.animation=="Walk" end
+        for i=1,26 do
+            if i==13 then
+                e.animation="JumpDown"
+                e.Position=vec(p.Position.X,p.Position.Y)
+            end
+            e.frame=i
+            step(i==1 and Keyboard.KEY_F8 or nil)
+            move(p.Size)
+        end
+        assert(distance(p.Position,e.Position)>p.Size+e.Size,"caught on landing")
+        e.animation,e.State="Walk",NpcState.STATE_MOVE
+        step()
+        assert(axis(5,4)~=0 or axis(7,6)~=0,"did not resume attacking after the jump")
+    end
+
     -- A closed Host opens only briefly after the player approaches.
     -- Pre-charge, line up, then release during that first opening.
     do
@@ -193,6 +276,6 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
         end
     end
     return {charges="pass",hosts="pass",alcoves="pass",switches="pass",spectral="pass",tnt="pass",
-        explosions=16,minDistance=math.floor(clearance),
+        rushGap=math.floor(rushGap),explosions=16,minDistance=math.floor(clearance),
         baseSpeedDistance=math.floor(slow)}
 end

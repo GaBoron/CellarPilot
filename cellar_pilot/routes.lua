@@ -33,6 +33,20 @@ function Routes.plan(state,level,room,route,progress)
     state.needFool=route=="Beast" and state.stage==S.STAGE3_2 and not state.ascent
         and player:GetCard(0)==0 and player:GetPill(0)==0
     state.alt=level:GetStageType()>=StageType.STAGETYPE_REPENTANCE
+    -- GetStage uses chapter-local numbering on the alternate path, too.
+    -- An XL chapter may report its first floor while exposing both bosses.
+    local xl=(level:GetCurses() & LevelCurse.CURSE_OF_LABYRINTH)~=0
+    local last=state.stage+(xl and state.stage%2==1 and 1 or 0)
+    if route=="Mother" then
+        if not state.alt and last<=S.STAGE1_2 then state.gate="water"
+        elseif (state.alt and last==S.STAGE1_2) or (not state.alt and last<=S.STAGE2_2) then
+            state.gate="mines"
+        elseif (state.alt and last==S.STAGE2_2) or (not state.alt and last==S.STAGE3_1) then
+            state.gate="mausoleum"
+        elseif state.alt and last==S.STAGE3_2 then state.gate="flesh" end
+        state.lastGate=last%2==0 or state.gate=="mausoleum"
+    end
+    state.cathedral=state.stage==S.STAGE5 and level:GetStageType()==StageType.STAGETYPE_WOTL
     state.dark=route=="Dark" or route=="Satan" or (route~="Chest" and route~="Isaac"
         and player:HasCollectible(C.COLLECTIBLE_NEGATIVE)
         and not player:HasCollectible(C.COLLECTIBLE_POLAROID))
@@ -69,8 +83,9 @@ function Routes.branch(door,state)
     end
     if route=="Beast" and branch=="Alt" and state.stage==S.STAGE3_2 and state.photo then return -9 end
     if route=="Mother" then
-        if branch=="Alt" and (state.stage<=2 or (state.stage<=4 and state.fragment1)
-            or (state.stage>=5 and state.fragment2)) then return -8 end
+        if branch=="Alt" and (state.gate=="water" or (state.gate=="mines" and state.fragment1)
+            or (state.gate=="mausoleum" and state.fragment2)
+            or (state.gate=="flesh" and not state.progress.floor.heart)) then return -8 end
         if branch=="Mirror" and ((state.mirror and state.fragment1)
             or (not state.mirror and not state.fragment1 and state.lost)) then return -8 end
         if branch=="Mines" and state.fragment1 and not state.fragment2 then return -8 end
@@ -100,6 +115,15 @@ function Routes.exit(kind,state)
         return not state.dark and route~="Mother" and route~="Beast"
     end
     if kind=="Chest" then
+        -- The same big chest can end a run or lead to the next floor.
+        -- Check the actual floor and held photo even on a resumed run.
+        if stage==S.STAGE5 and state.room==R.ROOM_BOSS and
+            (route=="Chest" or route=="Dark" or route=="Mega" or route=="Void") then
+            if state.cathedral then
+                return route~="Dark" and state.player:HasCollectible(C.COLLECTIBLE_POLAROID)
+            end
+            return route~="Chest" and state.player:HasCollectible(C.COLLECTIBLE_NEGATIVE)
+        end
         if route=="Void" or route=="Mother" or route=="Beast" or route=="Mega"
             or route=="Isaac" or route=="Satan" or route=="Greed"
             or route=="Chest" or route=="Dark" then return state.progress.defeated==route end
@@ -107,13 +131,15 @@ function Routes.exit(kind,state)
         if route=="Hush" then return state.progress.defeated=="Hush" end
         return true
     end
+    if route=="Mother" and state.gate=="flesh" and not state.progress.floor.heart then return false end
     if state.room==R.ROOM_SECRET_EXIT or state.index==G.ROOM_BLUE_WOOM_IDX
         or (state.greed and state.room==R.ROOM_GREED_EXIT) then return true end
     if state.room~=R.ROOM_BOSS and state.room~=R.ROOM_DEVIL then return false end
     if route=="Mother" then
-        if not state.alt and (stage==2 or stage==4 or stage>=6) then return false end
-        if state.alt and stage==S.STAGE2_1 and not state.fragment1 then return false end
-        if state.alt and stage==S.STAGE3_1 and not state.fragment2 then return false end
+        if state.gate=="mines" and not state.fragment1 then return false end
+        if state.lastGate and state.gate~="flesh" and (not state.alt or state.gate=="mausoleum") then
+            return false
+        end
     end
     if route=="Beast" and stage==S.STAGE3_2 then return false end
     if route=="Rush" and stage==S.STAGE3_2 and not state.progress.rush then return false end
@@ -125,27 +151,66 @@ function Routes.exit(kind,state)
     return true
 end
 
--- Distinguish the requested boss from other bosses on the same floor.
-local bosses={
-    [EntityType.ENTITY_SATAN]="Satan",[EntityType.ENTITY_ULTRA_GREED]="Greed",
-    [EntityType.ENTITY_MEGA_SATAN_2]="Mega",[EntityType.ENTITY_THE_LAMB]="Dark",
-    [EntityType.ENTITY_HUSH]="Hush",[EntityType.ENTITY_MOTHER]="Mother",
-    [EntityType.ENTITY_BEAST]="Beast",[EntityType.ENTITY_DELIRIUM]="Void"
+-- Only final forms count. Hands, projectiles, horsemen and earlier phases
+-- can share their parent's entity type. Delirium can mimic earlier bosses.
+local E=EntityType
+local finals={
+    [E.ENTITY_ISAAC]={[0]="Isaac",[1]="Chest"},
+    [E.ENTITY_SATAN]={[10]="Satan"}, [E.ENTITY_THE_LAMB]={[0]="Dark"},
+    [E.ENTITY_MEGA_SATAN_2]={[0]="Mega"}, [E.ENTITY_HUSH]={[0]="Hush"},
+    [E.ENTITY_MOTHER]={[10]="Mother"}, [E.ENTITY_BEAST]={[0]="Beast"},
+    [E.ENTITY_DELIRIUM]={[0]="Void"}
 }
+local stages={
+    Isaac=S.STAGE5,Satan=S.STAGE5,Chest=S.STAGE6,Dark=S.STAGE6,Mega=S.STAGE6,
+    Hush=S.STAGE4_3,Beast=S.STAGE8,Void=S.STAGE7,Greed=S.STAGE7_GREED
+}
+function Routes.finalRoom(route,level)
+    if not route or Game():IsGreedMode()~=(route=="Greed") then return false end
+    local id,stage=level:GetCurrentRoomIndex(),level:GetStage()
+    if route=="Rush" then
+        return id==G.ROOM_BOSSRUSH_IDX and (stage==S.STAGE3_1 or stage==S.STAGE3_2)
+    end
+    if id==G.ROOM_BOSSRUSH_IDX or (id==G.ROOM_MEGA_SATAN_IDX)~=(route=="Mega") then return false end
+    if route=="Mother" then
+        return (stage==S.STAGE4_1 or stage==S.STAGE4_2)
+            and level:GetStageType()>=StageType.STAGETYPE_REPENTANCE
+    end
+    return stage==stages[route]
+end
+
+function Routes.finalBoss(kind,variant,level)
+    local route=finals[kind] and finals[kind][variant]
+    if kind==E.ENTITY_ULTRA_GREED then
+        local final=Game().Difficulty==Difficulty.DIFFICULTY_GREEDIER and 1 or 0
+        if variant==final then route="Greed" end
+    end
+    if route and Routes.finalRoom(route,level) then return route end
+end
+
+function Routes.rushComplete(room,level)
+    return room:GetType()==R.ROOM_BOSSRUSH and Routes.finalRoom("Rush",level)
+        and Game():GetStateFlag(GameStateFlag.STATE_BOSSRUSH_DONE) and room:IsClear()
+end
+
 function Routes.observe(progress,room,level,enemies)
     local floor=progress.floor
-    if room:GetType()==R.ROOM_BOSSRUSH then
-        if not room:IsClear() and #enemies>0 then floor.startedRush=true end
-        if floor.startedRush and room:IsClear() then progress.rush=true end
+    if Routes.rushComplete(room,level) then progress.rush=true end
+    if level:GetCurrentRoomIndex()==G.ROOM_SECRET_EXIT_IDX then
+        for _,e in ipairs(enemies) do
+            if e.kind==E.ENTITY_MOMS_HEART then floor.sawHeart=true end
+        end
+        if floor.sawHeart and room:IsClear() and #enemies==0 then floor.heart=true end
     end
+    if not floor.boss and #enemies==0 then return end
+    local id=Routes.current(level)
+    if floor.where~=id then floor.boss=nil end
     if not room:IsClear() then
         for _,e in ipairs(enemies) do
-            local target=bosses[e.kind]
-            if e.kind==EntityType.ENTITY_ISAAC and e.variant==0 then target="Isaac" end
-            if e.kind==EntityType.ENTITY_ISAAC and e.variant==1 then target="Chest" end
-            if target then floor.boss,floor.where=target,Routes.current(level) end
+            local target=Routes.finalBoss(e.kind,e.variant,level)
+            if target then floor.boss,floor.where=target,id end
         end
-    elseif floor.boss and floor.where==Routes.current(level) then
+    elseif floor.boss and #enemies==0 and Routes.finalRoom(floor.boss,level) then
         progress.defeated=floor.boss
         floor.boss=nil
     end

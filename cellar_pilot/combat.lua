@@ -1,6 +1,7 @@
 local Nav = include("navigation")
 local Breakout = include("breakout")
 local Aim = include("aim")
+local Rush = include("rush")
 local Combat = {}
 local abs, min, max, sqrt = math.abs, math.min, math.max, math.sqrt
 local moves = {{0,0}, {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-1}}
@@ -366,7 +367,7 @@ function Combat.plan(map, seen, p, enemies, threats, goal, fight)
         end
     elseif escapeX then return escapeX,escapeY,0,0,true end
     local dest = goal and Nav.waypoint(map,seen,p,goal) or p
-    local dodge=#enemies>0 and sidestep(map,p,enemies,fight)
+    local dodge=#enemies>0 and (Rush.avoid(map,p,enemies,fits) or sidestep(map,p,enemies,fight))
     if dodge then dest,target=dodge,nil end
     local mx, my = steer(map,p,dest,target,threats)
     sx,sy=Aim.choose(map,p,enemies,primary,mx,my,fight,sx,sy)

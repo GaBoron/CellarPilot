@@ -31,9 +31,9 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
         step(key)
         assert(status():find(label,1,true),label.." expected, saw "..status())
     end
-    local function run(frames,fn)
+    local function run(frames,fn,running)
         for i=1,frames do
-            step(i==1 and K.KEY_F8 or nil)
+            step(not running and i==1 and K.KEY_F8 or nil)
             move(p.Size)
             if fn(i,p.Position.X,p.Position.Y) then return end
         end
@@ -133,6 +133,17 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
             return cleared and (x-280)^2+(y-160)^2<19^2
         end)
     end
+    start()
+    tile(73,G.GRID_POOP,0)
+    expect("Manual travel",K.KEY_F8)
+    tile(73,G.GRID_POOP,3)
+    expect("Clear poop")
+    start()
+    items[1]=entity(EntityType.ENTITY_BOMB,100,160,10)
+    run(50,function(_,x,y)
+        assert(status():find("Dodge"),"idle by a live bomb")
+        return (x-100)^2+(y-160)^2>100^2
+    end)
     local function barrier(t)
         start()
         for row=1,7 do rocks[row*15+7]=true end
@@ -238,6 +249,52 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
         end
         return phase==3 and (x-280)^2+(y-160)^2<20^2
     end)
+    -- A north-door re-entry can keep a trapdoor shut indefinitely when
+    -- standing on it. Model an opening delay after leaving the cover.
+    for _,speed in ipairs({0.8,1.4}) do
+        start()
+        gate(3,97,R.ROOM_BOSS,true)
+        expect("Boss",K.KEY_F8)
+        travel(97,280,40)
+        doors={}
+        kind=R.ROOM_BOSS
+        p.MoveSpeed=speed
+        gate(1,84,R.ROOM_DEFAULT,true)
+        grid[37]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
+        grid[35]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 1 end}
+        local away,opened=0,false
+        run(175,function(_,x,y)
+            assert(y>32,"backed through the north door")
+            assert((x-200)^2+(y-80)^2>24^2,"entered the wrong portal while waiting")
+            if math.abs(x-280)>54 or y>134 then away=away+1 else away=0 end
+            if away>=18 then opened=true end
+            return opened and (x-280)^2+(y-80)^2<16^2
+        end,true)
+    end
+    -- No remaining candidate from a cleared dead end. Revisit the known
+    -- junction to see a newly open boss door. Never try the curse shortcut.
+    for _,opens in ipairs({false,true}) do
+        start()
+        stage,p.health=3,2
+        gate(3,97,R.ROOM_DEFAULT,true)
+        gate(0,83,R.ROOM_CURSE,true)
+        expect("Explore",K.KEY_F8)
+        doors={}
+        travel(97,520,160)
+        gate(1,84,R.ROOM_DEFAULT,true)
+        expect("Explore")
+        doors={}
+        travel(84,280,280)
+        gate(3,97,R.ROOM_DEFAULT,true)
+        gate(0,83,R.ROOM_CURSE,true)
+        if opens then
+            gate(2,85,R.ROOM_BOSS,true)
+            expect("Boss")
+            assert(input(A.ACTION_RIGHT)==1)
+        else
+            for _=1,80 do expect("Manual travel") end
+        end
+    end
     for _,speed in ipairs({0.85,1,1.3}) do
         start()
         p.Position.X,p.Position.Y,p.MoveSpeed=156,123,speed
@@ -254,6 +311,18 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
             return (x-320)^2+(y-200)^2<18^2
         end)
     end
+    -- Under Hush, a missing timed gate must not turn a blocked objective
+    -- into a normal Womb II descent, even when already on the hatch.
+    start()
+    for _=1,5 do step(K.KEY_F9) end
+    stage,kind=8,R.ROOM_BOSS
+    p.Position.X,p.Position.Y=280,160
+    grid[67]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
+    for frame=1,140 do
+        expect("Check Hush",frame==1 and K.KEY_F8 or nil)
+        assert(input(A.ACTION_LEFT)==nil and input(A.ACTION_DOWN)==nil)
+    end
     return {sides="pass",super="pass",rocks="pass",spikes="pass",trinkets="pass",sacks="pass",
-        obstacles="pass",payments="pass",healthGates="pass",downpour="pass",backtrack="pass"}
+        obstacles="pass",payments="pass",healthGates="pass",downpour="pass",backtrack="pass",
+        trapdoor="pass",recheck="pass"}
 end

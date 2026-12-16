@@ -28,6 +28,8 @@ START = """[INFO] - Lua Debug: [PilotLab] ready 34
 """
 WIN = """[INFO] - Lua Debug: [PilotLab] frame 21781 11 111 320 280 4 2 Combat
 [INFO] - Lua Debug: [PilotLab] boss Chest 111
+[INFO] - Lua Debug: [PilotLab] frame 21861 11 111 320 280 4 2 Collect
+[INFO] - Lua Debug: [PilotLab] final Chest 111 11 21861 102.1 clear
 [INFO] - Lua Debug: [PilotLab] result 685844302 win 21861 Chest
 """
 
@@ -116,6 +118,13 @@ class NativeTests(unittest.TestCase):
             ("(685844302)", "(123)", "seed-mismatch"),
             ("boss Chest 111", "", "no-boss"),
             ("boss Chest 111", "boss Mega 111", "wrong-boss"),
+            ("final Chest", "final Mega", "invalid-final"),
+            ("102.1 clear", "102.2 clear", "invalid-final"),
+            ("102.1 clear", "102.1 ending", "invalid-final"),
+            ("final Chest 111", "final Chest 110", "invalid-final"),
+            ("21861 102.1", "21860 102.1", "invalid-final"),
+            ("final Chest 111 11 21861 102.1 clear", "", "missing-final"),
+            ("result 685844302 win 21861", "result 685844302 win 21862", "invalid-final"),
             ("21861 Chest", "21861 Dark", "wrong-boss"),
             ("21861 Chest", "2000 Chest", "invalid-result"),
         ]:
@@ -125,16 +134,19 @@ class NativeTests(unittest.TestCase):
                 self.assertTrue(row["diagnostic"])
                 self.assertIn(issue, row["issues"])
 
-    def test_greedier_and_negative_room_index(self):
+    def test_greedier_and_wrong_room(self):
         log = """[PilotLab] begin 32 767903702 12
 [PilotLab] profile 1
 [PilotLab] loadout 32 767903702 0 3 true
-[PilotLab] frame 7601 7 -5 300 280 0 2 Combat
-[PilotLab] boss Greed -5
+[PilotLab] frame 7777 7 56 300 280 0 2 Combat
+[PilotLab] boss Greed 56
+[PilotLab] final Greed 56 7 7777 406.1 clear
 [PilotLab] result 767903702 win 7777 Greed"""
         self.assertEqual(native.results(log.splitlines(), SEED)[21]["result"], "win")
         normal = log.replace("0 3 true", "0 1 true")
         self.assertEqual(native.results(normal.splitlines(), SEED)[21]["result"], "mismatch")
+        bad = log.replace(" 56 ", " -5 ").replace("Greed 56", "Greed -5")
+        self.assertEqual(native.results(bad.splitlines(), SEED)[21]["result"], "unverified")
 
     def test_interrupted_stream_and_retry(self):
         self.assertEqual(first(START)["result"], "running")
@@ -176,18 +188,27 @@ class NativeTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     """Exercise the private driver with a synthetic menu and no game process."""
 
-    def engine(self, menu=True):
+    def engine(self, menu=True, job=(1, 5, 2063228875)):
         lua = LuaRuntime()
+        lua.globals().actor, lua.globals().route, lua.globals().seed = job
         lua.execute("""
             REPENTOGON=true
             MainMenuType={TITLE=1,SAVES=2,GAME=3}
             ModCallbacks=setmetatable({},{__index=function(_,k) return k end})
             InputHook={IS_ACTION_TRIGGERED=1}
             ButtonAction={ACTION_MENUCONFIRM=14}
-            EntityType=setmetatable({},{__index=function(_,k) return k end})
+            EntityType={ENTITY_ISAAC=102,ENTITY_SATAN=84,ENTITY_THE_LAMB=273,ENTITY_MEGA_SATAN_2=275,
+                ENTITY_HUSH=407,ENTITY_MOTHER=912,ENTITY_BEAST=951,ENTITY_DELIRIUM=412,ENTITY_ULTRA_GREED=406}
+            GridRooms={ROOM_BOSSRUSH_IDX=-5,ROOM_MEGA_SATAN_IDX=-7,ROOM_BLUE_WOOM_IDX=-8,
+                ROOM_THE_VOID_IDX=-9,ROOM_SECRET_EXIT_IDX=-10,ROOM_MIRROR_IDX=-100,ROOM_MINESHAFT_IDX=-101}
+            LevelStage={STAGE3_1=5,STAGE3_2=6,STAGE4_1=7,STAGE4_2=8,STAGE4_3=9,STAGE5=10,
+                STAGE6=11,STAGE7=12,STAGE8=13,STAGE7_GREED=7}
+            StageType={STAGETYPE_REPENTANCE=4}
+            CompletionType={ISAAC=1,SATAN=2,BOSS_RUSH=3,BLUE_BABY=4,LAMB=5,MEGA_SATAN=6,
+                ULTRA_GREED=7,HUSH=9,ULTRA_GREEDIER=11,DELIRIUM=12,MOTHER=13,BEAST=14}
+            GameStateFlag={STATE_BOSSRUSH_DONE=33}
             Difficulty={DIFFICULTY_HARD=1,DIFFICULTY_GREEDIER=3}
             RoomType={ROOM_BOSSRUSH=17}
-            Routes={names={[5]="Rush"}}
             events,cb={},{}
             mod={AddCallback=function(_,key,f) cb[key]=f end}
             local vec={
@@ -203,16 +224,20 @@ class EngineTests(unittest.TestCase):
                 SetViewPosition=function(v) view=v end,
             }
             SaveMenu={IsDeleteActive=function() return del end,GetSelectedElement=function() return selection end}
-            local player={Position=Vector(80,160),GetPlayerType=function() return 1 end,
+            local player={Position=Vector(80,160),GetPlayerType=function() return actor end,
                 GetActiveItem=function() return 45 end,GetHearts=function() return 8 end,
-                GetSoulHearts=function() return 0 end,IsDead=function() return false end}
-            game={Difficulty=1,GetStartSeed=function() return 2063228875 end}
+                GetSoulHearts=function() return 0 end,IsDead=function() return dead end}
+            game={Difficulty=route==12 and 3 or 1,GetStartSeed=function() return seed end}
             for _,k in ipairs({"GetLevel","GetRoom","GetSeeds"}) do game[k]=function() return game end end
-            function game:IsGreedMode() return false end
-            function game:GetCurrentRoomIndex() return -5 end
-            function game:GetStage() return 6 end
-            function game:IsClear() return true end
-            function game:GetType() return 17 end
+            stage,room,clear,rush,dead=6,-5,true,false,false
+            function Game() return game end
+            function game:IsGreedMode() return route==12 end
+            function game:GetCurrentRoomIndex() return room end
+            function game:GetStage() return stage end
+            function game:GetStageType() return route==8 and 4 or 0 end
+            function game:IsClear() return clear end
+            function game:GetStateFlag(id) return id==33 and rush end
+            function game:GetType() return room==-5 and 17 or 5 end
             function game:GetGridIndex() return cell end
             cell,held,progress,status=1,{},{},"Collect"
             function reset() end
@@ -222,20 +247,124 @@ class EngineTests(unittest.TestCase):
                 DebugString=function(s) table.insert(events,s) end,
                 GetPersistentGameData=function() return {Unlocked=function(_,id) return id==29 and unlocked end} end,
                 WorldToMenuPosition=function(n,v) return Vector(20-30*n,40-70*n) end,
-                StartNewGame=function(id,_,diff,seed,custom)
-                    assert(id==1 and diff==1 and seed==2063228875 and custom)
+                StartNewGame=function(id,_,diff,value,custom)
+                    assert(id==actor and diff==game.Difficulty and value==seed and custom)
                     started=true
                 end
             }
             function render(n) for i=1,n do cb.MC_MAIN_MENU_RENDER() end end
             function update(n) for i=1,n do cb.MC_POST_UPDATE() end end
             function input() return cb.MC_MENU_INPUT_ACTION(nil,nil,1,14) end
+            function begin()
+                render(180) assert(input()) menu=3
+                cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1)
+                render(30)
+                cb.MC_POST_GAME_STARTED(nil,false)
+                update(1)
+            end
+            function kill(kind,variant) cb.MC_POST_NPC_DEATH(nil,{Type=kind,Variant=variant}) end
         """)
-        script = native.queue([(1, 5, 2063228875)]) + "\n"
+        lua.globals().Routes = lua.execute((HERE.parent / "cellar_pilot/routes.lua").read_text(encoding="utf-8"))
+        script = native.queue([job]) + "\n"
         if menu:
             script += "queue.menuSlot1=true\n"
         lua.execute(script + (HERE / "engine.lua").read_text(encoding="utf-8"))
         return lua
+
+    def route_engine(self, route):
+        job = next(job for job in native.matrix(SEED) if native.ROUTES[job[1]-2] == route)
+        lua = self.engine(job=job)
+        lua.globals().stage = native.FINALS[route][0][-1]
+        lua.globals().room = {"Mega": -7, "Rush": -5}.get(route, 84)
+        lua.execute("begin()")
+        return lua
+
+    def attempt(self, lua):
+        events = lua.globals().events
+        lines = [events[i] for i in range(1, len(events)+1)]
+        row, = native.summary(native.results(lines, SEED))["attempts"]
+        return row
+
+    def test_final_form_and_completion_event(self):
+        for route, (_, entity, code) in native.FINALS.items():
+            if route == "Rush":
+                continue
+            kind, variant = map(int, entity.split("."))
+            for source in (f"kill({kind},{variant})", f"cb.MC_POST_COMPLETION_EVENT(nil,{code})"):
+                with self.subTest(route=route, source=source):
+                    lua = self.route_engine(route)
+                    lua.execute(source + " update(2) clear=false update(4)")
+                    self.assertEqual(self.attempt(lua)["result"], "running")
+                    lua.execute("clear=true update(3)")
+                    self.assertEqual(self.attempt(lua)["result"], "win")
+
+    def test_wrong_phase_and_location_do_not_count(self):
+        for route, source in [
+            ("Mega", "kill(274,0) kill(275,1) kill(275,2) room=84 kill(275,0)"),
+            ("Chest", "kill(102,0) kill(102,2) stage=10 kill(102,1)"),
+            ("Dark", "kill(273,1) stage=12 kill(273,0)"),
+            ("Hush", "kill(102,2) kill(408,0) stage=8 kill(407,0)"),
+            ("Void", "kill(102,0) kill(84,10) kill(273,0)"),
+            ("Mother", "kill(912,0) kill(912,20) kill(912,100) stage=6 kill(912,10)"),
+            ("Beast", "kill(951,1) kill(951,10) kill(951,30) kill(951,40)"),
+            ("Isaac", "kill(102,1) stage=12 kill(102,0)"),
+            ("Satan", "kill(84,0)"),
+            ("Greed", "kill(406,0) cb.MC_POST_COMPLETION_EVENT(nil,7)"),
+            ("Rush", "cb.MC_POST_COMPLETION_EVENT(nil,3) stage=10 rush=true"),
+            ("Hush", "kill(407,0) cb.MC_POST_NEW_ROOM()"),
+        ]:
+            with self.subTest(route=route):
+                lua = self.route_engine(route)
+                lua.execute(source + " update(10)")
+                row = self.attempt(lua)
+                self.assertEqual(row["result"], "running")
+                self.assertNotIn("proof", row)
+
+    def test_live_route_progress_uses_final_phase_and_rush_flag(self):
+        lua = self.engine()
+        lua.execute("""
+            function game:GetCurrentRoomDesc() return {SafeGridIndex=room} end
+            progress={floor={}}
+            function observe(c,enemies)
+                clear=c
+                Routes.observe(progress,game,game,enemies or {})
+            end
+            observe(false,{{kind=102,variant=0}})
+            observe(true)
+            assert(not progress.rush and not progress.defeated)
+            rush=true
+            observe(true)
+            assert(progress.rush)
+            stage,room=10,84
+            observe(false,{{kind=84,variant=0}})
+            observe(true)
+            assert(not progress.defeated)
+            observe(false,{{kind=84,variant=10}})
+            room=85
+            observe(true)
+            room=84
+            observe(true)
+            assert(not progress.defeated)
+            observe(false,{{kind=84,variant=10}})
+            observe(true)
+            assert(progress.defeated=="Satan")
+        """)
+
+    def test_cinematic_ending_requires_final_evidence_and_survival(self):
+        for route in ("Mega", "Beast"):
+            for outcome, expected in (("false", "win"), ("true", "death")):
+                with self.subTest(route=route, outcome=outcome):
+                    lua = self.route_engine(route)
+                    code = native.FINALS[route][2]
+                    lua.execute(f"clear=false cb.MC_POST_COMPLETION_EVENT(nil,{code}) "
+                                f"cb.MC_POST_GAME_END(nil,{outcome})")
+                    self.assertEqual(self.attempt(lua)["result"], expected)
+        lua = self.route_engine("Beast")
+        lua.execute("kill(951,40) cb.MC_POST_GAME_END(nil,false)")
+        self.assertEqual(self.attempt(lua)["result"], "wrong-ending")
+        lua = self.route_engine("Mother")
+        lua.execute("kill(912,10) dead=true update(10) cb.MC_POST_GAME_END(nil,true)")
+        self.assertEqual(self.attempt(lua)["result"], "death")
 
     def test_save_menu_one_shot_and_rush(self):
         lua = self.engine()
@@ -267,7 +396,10 @@ class EngineTests(unittest.TestCase):
             cb.MC_USE_PILL(nil,12,owner)
             update(100)
             progress.rush=true
-            update(1)
+            for wave=1,14 do clear=false update(1) clear=true update(6) end
+            assert(not events[#events]:find("finish"))
+            rush=true
+            update(3)
         """)
         events = list(lua.globals().events.values())
         self.assertIn("[PilotLab] audit Rush", events)
@@ -326,8 +458,8 @@ class EngineTests(unittest.TestCase):
             cb.MC_POST_RENDER()
             cb.MC_POST_GAME_STARTED(nil,false)
             update(10)
-            progress.rush=true
-            update(1)
+            rush=true
+            update(3)
         """)
         row, = native.summary(native.results(lua.globals().events.values(), SEED))["attempts"]
         self.assertEqual(row["slot"], 1)

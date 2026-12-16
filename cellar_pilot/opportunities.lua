@@ -124,7 +124,7 @@ local function walls(s,room,level,goals)
     end
 end
 
-function O.grid(s,map,goals,i,pos,kind,variant)
+function O.grid(s,map,goals,i,pos,kind,variant,gridState)
     if not s or not s.autoUse then return end
     local floor=s.progress.floor
     if kind==G.GRID_SPIKES and s.room==R.ROOM_SACRIFICE and not s.racing then
@@ -147,15 +147,15 @@ function O.grid(s,map,goals,i,pos,kind,variant)
                     statue and "Angel statue" or "Marked skull","rock"..i,54,use)
             end
         end
-    elseif kind==G.GRID_PRESSURE_PLATE and variant==3 and s.route=="Mother"
-        and s.alt and s.fragment1 and not s.fragment2 then
+    elseif kind==G.GRID_PRESSURE_PLATE and variant==3 and gridState==0
+        and s.alt and s.gate=="mausoleum" and s.fragment1 and not s.fragment2 then
         candidate(s,goals,pos.X,pos.Y,"Rail switch","rail"..i,5,{touch=true})
     elseif kind==G.GRID_PRESSURE_PLATE and variant==2 and s.greed and s.wave<s.waveLimit then
         candidate(s,goals,pos.X,pos.Y,"Next wave","wave"..s.wave,75,{touch=true})
     end
 end
 
-function O.room(s,room,level,goals)
+function O.room(s,room,level,goals,map)
     if not s or not s.autoUse then return end
     walls(s,room,level,goals)
     if s.route=="Beast" and s.stage==LevelStage.STAGE3_2 and s.room==R.ROOM_BOSS
@@ -173,8 +173,16 @@ function O.room(s,room,level,goals)
             if s.route=="Mega" and door.TargetRoomIndex==GridRooms.ROOM_MEGA_SATAN_IDX then
                 local key=active(s,C.COLLECTIBLE_DADS_KEY)
                 if key then candidate(s,goals,x,y,"Mega key","mega",4,key) end
-            elseif s.route=="Mother" and door.TargetRoomIndex==GridRooms.ROOM_SECRET_EXIT_IDX
-                and (s.stage==3 or s.stage==4) and s.fragment1 then
+            elseif s.gate=="flesh" and door.TargetRoomIndex==GridRooms.ROOM_SECRET_EXIT_IDX
+                and s.room==R.ROOM_BOSS and not s.progress.floor.heart and s.fragment1 and s.fragment2 then
+                local i=Nav.index(map,x-d[1]*80,y-d[2]*80)
+                local cell=map.cells[i]
+                if cell then
+                    goals[#goals+1]={x=cell.x,y=cell.y,sx=d[1],sy=d[2],label="Flesh door",
+                        key="flesh"..slot,rank=4,collect=true}
+                end
+            elseif s.gate=="mines" and door.TargetRoomIndex==GridRooms.ROOM_SECRET_EXIT_IDX
+                and s.fragment1 then
                 local key="mines"..slot
                 local first=s.progress.floor.tried[s.index.."/"..key]
                 local use=bomb(s,first and 0 or 1)

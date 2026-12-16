@@ -148,6 +148,22 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     grid(67,GridEntityType.GRID_TRAPDOOR)
     step(K.KEY_F9)
     expect("Light",K.KEY_F8)
+    local big=pickup(V.PICKUP_BIGCHEST,280,80,511)
+    p=start({big})
+    stage,kind=10,R.ROOM_BOSS
+    local originalType=level.GetStageType
+    function level:GetStageType() return StageType.STAGETYPE_WOTL end
+    expect("Check Chest",K.KEY_F8)
+    p.owned=C.COLLECTIBLE_NEGATIVE
+    expect("Check Chest")
+    p.owned=C.COLLECTIBLE_POLAROID
+    expect("Finish")
+    level.GetStageType=originalType
+    expect("Check Chest")
+    p=start({light})
+    stage,kind=8,R.ROOM_BOSS
+    grid(67,GridEntityType.GRID_TRAPDOOR)
+    expect("Light",K.KEY_F8)
     expect("Descend",K.KEY_F9)
     local deal=pickup(V.PICKUP_COLLECTIBLE,280,160,10)
     deal.Price=-1
@@ -203,15 +219,46 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     fire.Variant=4
     p=start({fire})
     step(K.KEY_F9)
-    stage,alt=3,true
+    stage,alt=2,true
     gate(0,G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT)
     expect("White fire",K.KEY_F8)
     p.ghost=true
     expect("Mirror")
     p=start()
-    stage,alt,p.owned=5,true,C.COLLECTIBLE_KNIFE_PIECE_1
+    stage,alt,p.owned=4,true,C.COLLECTIBLE_KNIFE_PIECE_1
     grid(67,GridEntityType.GRID_PRESSURE_PLATE,3)
     expect("Rail switch",K.KEY_F8)
+    cells[67].State=3
+    grid(97,GridEntityType.GRID_TRAPDOOR)
+    kind=R.ROOM_BOSS
+    expect("Check knife")
+    p=start()
+    stage,alt,kind=6,true,R.ROOM_BOSS
+    grid(97,GridEntityType.GRID_TRAPDOOR)
+    gate(1,G.ROOM_SECRET_EXIT_IDX,R.ROOM_SECRET_EXIT,true)
+    expect("Check knife",K.KEY_F8)
+    function p:HasCollectible(n) return n==C.COLLECTIBLE_KNIFE_PIECE_1 or n==C.COLLECTIBLE_KNIFE_PIECE_2 end
+    expect("Flesh door")
+    for _=1,110 do move() step() end
+    assert(input(A.ACTION_SHOOTUP)==1,"did not aim quest knife at closed flesh door")
+    gate(1,G.ROOM_SECRET_EXIT_IDX,R.ROOM_SECRET_EXIT)
+    expect("Alt")
+    local heart=entity(EntityType.ENTITY_MOMS_HEART,400,160,24)
+    function heart:IsActiveEnemy() return true end
+    heart.boss,heart.HitPoints=true,100
+    local current=level.GetCurrentRoomIndex
+    function level:GetCurrentRoomIndex() return G.ROOM_SECRET_EXIT_IDX end
+    local encounter={heart}
+    p=start(encounter)
+    stage,alt,kind=6,true,R.ROOM_BOSS
+    setClear(false)
+    step(K.KEY_F8)
+    encounter[1]=nil
+    setClear(true)
+    step()
+    level.GetCurrentRoomIndex=current
+    grid(97,GridEntityType.GRID_TRAPDOOR)
+    expect("Descend")
     p=start()
     step(K.KEY_F9)
     stage=6

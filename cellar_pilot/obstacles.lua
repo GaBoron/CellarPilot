@@ -59,7 +59,9 @@ local function shoot(s,map,seen,goals,p,b,label,rank)
             local i=b.i+step*n
             if map.solid[i]~=false or map.blocks[i] then break end
             local node=seen[i]
-            if node and (n>=2 or b.kind=="poop") then
+            -- Keep ordinary drops local. A blocked path, gold or healing
+            -- still justifies crossing the room to find a firing lane.
+            if node and (rank<72 or node.steps<=3) and (n>=2 or b.kind=="poop") then
                 local c=node.cell
                 local cost=node.steps*20+math.abs(n-3)*9
                 if cost<score then
@@ -118,7 +120,7 @@ function Obstacles.plan(s,map,seen,goals,doors,p)
     for i,b in pairs(map.blocks) do
         local rank=worth[i]
         local needed=rank and rank<=24
-        local freeTime=not s.racing and not s.lowGate
+        local freeTime=not s.racing and not map.pursued and not map.nearBomb and not p.incoming
         local key="block"..i
         if b.kind=="poop" or (b.kind=="fire" and b.variant<=1) then
             local poop=b.kind=="poop"

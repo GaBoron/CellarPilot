@@ -90,6 +90,46 @@ function Nav.waypoint(map, seen, p, goal)
     return nextCell
 end
 
+-- Entering from the north can hold a newly loaded trapdoor shut. If the
+-- player stands on it without descending, give the lid room and time to
+-- open. Only use cells reachable after other exits and items are excluded.
+function Nav.trapdoor(map,seen,p,goal,fight,frame)
+    if not goal or goal.label~="Descend" then
+        fight.hatch=nil
+        return goal
+    end
+    local hatch=fight.hatch
+    if not hatch or hatch.key~=goal.key then
+        hatch={key=goal.key}
+        fight.hatch=hatch
+    end
+    local dx,dy=abs(p.x-goal.x),p.y-goal.y
+    if not hatch.cell then
+        if dx>22 or abs(dy)>22 then hatch.arrived=nil return goal end
+        hatch.arrived=hatch.arrived or frame
+        if frame-hatch.arrived<12 then return goal end
+        local best=math.huge
+        for i,node in pairs(seen) do
+            local c=node.cell
+            local x,y=abs(c.x-goal.x),c.y-goal.y
+            if (x>=80 or y>=80) and y>=0 and node.steps<=6 then
+                local score=node.steps*40+x+y
+                if score<best or (score==best and i<hatch.cell) then
+                    hatch.cell,best=i,score
+                end
+            end
+        end
+        hatch.start=frame
+    end
+    if dx>56 or dy>56 then hatch.away=hatch.away or frame else hatch.away=nil end
+    if not seen[hatch.cell] or frame-hatch.start>90 or (hatch.away and frame-hatch.away>=26) then
+        fight.hatch=nil
+        return goal
+    end
+    local c=seen[hatch.cell].cell
+    return {x=c.x,y=c.y,key="open:"..goal.key,label="Open trapdoor"}
+end
+
 -- Pedestals, solid entities and moving hazards can prevent an otherwise
 -- walkable grid step. Temporarily avoid that step, keeping the exit itself.
 function Nav.bypass(map,seen,p,goal,fight,frame,stalled)
@@ -162,7 +202,7 @@ function Nav.chooseDoor(graph, current, doors, state)
         end
     end
     local visited = {[current]=true}
-    local queue = {{id=current}}
+    local queue = {{id=current,ordinary=true}}
     local candidates, needsKey = {}, false
     local head = 1
     while head <= #queue do
@@ -179,7 +219,8 @@ function Nav.chooseDoor(graph, current, doors, state)
                 local first = entry.first or door
                 if graph[id] then
                     visited[id] = true
-                    queue[#queue+1] = {id=id, first=first}
+                    queue[#queue+1] = {id=id, first=first,ordinary=entry.ordinary
+                        and door.kind==RoomType.ROOM_DEFAULT and not door.branch and not door.locked}
                     if graph[id].exit and not doors.exit then
                         candidates[#candidates+1]={door=door,first=first,exit=true}
                     end
@@ -195,6 +236,17 @@ function Nav.chooseDoor(graph, current, doors, state)
         if explore and state.stage==LevelStage.STAGE3_2 and route.door.kind==RoomType.ROOM_DEFAULT
             and not route.exit and not route.door.branch then tier=3 end
         if tier and tier < score then score, best = tier, route.first end
+    end
+    -- An obstructed doorway can disappear from the observed graph until
+    -- its room reloads. Before declaring a dead end, recheck known ordinary
+    -- rooms once per floor. Never pay, take a branch or chase an ending here.
+    if not best and not doors.exit and not doors.busy and state.room==RoomType.ROOM_DEFAULT
+        and not state.greed and not state.ascent and not state.mirror and not state.progress.floor.bossCleared then
+        graph.reviewed=graph.reviewed or {}
+        graph.reviewed[current]=true
+        for _,entry in ipairs(queue) do
+            if entry.ordinary and not graph.reviewed[entry.id] then return entry.first,8 end
+        end
     end
     return best,score,doors.exit and state.room==RoomType.ROOM_BOSS and score<exitTier
 end

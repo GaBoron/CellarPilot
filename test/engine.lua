@@ -3,7 +3,7 @@ do
     local function event(line) Isaac.DebugString("[PilotLab] "..line) end
     local active=false
     local index,pending,frames=1,false,0
-    local restart,checkpoint,checkRoom,lastRoom,stage,roomTime,clearSince,signature
+    local restart,checkpoint,checkRoom,proof,cleared,lastRoom,stage,roomTime,clearSince,signature
     local visitedCells,visitedGoals
     local rawSlot,confirmed,selected=-1,false,false
     local audited={}
@@ -131,9 +131,10 @@ do
     end)
     mod:AddCallback(ModCallbacks.MC_USE_CARD,function(_,id,player) used("Card",id,player) end)
     mod:AddCallback(ModCallbacks.MC_USE_PILL,function(_,id,player) used("Pill",id,player) end)
-    mod:AddCallback(ModCallbacks.MC_POST_GAME_END,function(_,dead)
-        finish(dead and "death" or "wrong-ending")
-    end)
+    local function resetBoss()
+        checkpoint,checkRoom,proof,cleared=nil,nil,nil,0
+    end
+    mod:AddCallback(ModCallbacks.MC_POST_NEW_ROOM,resetBoss)
     mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED,function(_,continued)
         local job=queue[index]
         if not job or continued then return abort("unexpected start") end
@@ -155,7 +156,8 @@ do
         local difficulty=job[2]==12 and Difficulty.DIFFICULTY_GREEDIER or Difficulty.DIFFICULTY_HARD
         if id~=job[1] or seed~=job[3] or game.Difficulty~=difficulty
             or game:IsGreedMode()~=(job[2]==12) then return finish("mismatch") end
-        checkpoint,checkRoom,lastRoom,stage,roomTime,clearSince,signature=nil,nil,nil,nil,0,nil,0
+        resetBoss()
+        lastRoom,stage,roomTime,clearSince,signature=nil,nil,0,nil,0
         enabled,autoUse,combatOnly=true,true,false
         reset()
         if type(audit)=="function" and not audited[id] then
@@ -165,24 +167,52 @@ do
             event(result)
         end
     end)
-    local E=EntityType
-    local final={
-        [E.ENTITY_THE_LAMB]={"Dark",11}, [E.ENTITY_MEGA_SATAN_2]={"Mega",11},
-        [E.ENTITY_HUSH]={"Hush",9}, [E.ENTITY_DELIRIUM]={"Void",12},
-        [E.ENTITY_MOTHER]={"Mother",8}, [E.ENTITY_BEAST]={"Beast",13},
-        [E.ENTITY_SATAN]={"Satan",10}, [E.ENTITY_ULTRA_GREED]={"Greed",7}
-    }
+    local function target()
+        return game:IsGreedMode() and "Greed" or Routes.names[routeIndex]
+    end
+    local function record(route,source)
+        if route~=target() or checkpoint then return end
+        checkpoint,checkRoom,proof=route,game:GetLevel():GetCurrentRoomIndex(),source
+        event("boss "..route.." "..checkRoom)
+    end
     mod:AddCallback(ModCallbacks.MC_POST_NPC_DEATH,function(_,npc)
         if not active then return end
-        local target=final[npc.Type]
-        if npc.Type==E.ENTITY_ISAAC then
-            if npc.Variant==0 then target={"Isaac",10} elseif npc.Variant==1 then target={"Chest",11} end
-        end
-        local level=game:GetLevel()
-        if target and level:GetStage()==target[2] then
-            checkpoint,checkRoom=target[1],level:GetCurrentRoomIndex()
-            event("boss "..checkpoint.." "..checkRoom)
-        end
+        local route=Routes.finalBoss(npc.Type,npc.Variant,game:GetLevel())
+        if route then record(route,npc.Type.."."..npc.Variant) end
+    end)
+    -- Some endings bypass normal NPC teardown. Accept the game's completion
+    -- event as independent evidence when available, never a saved unlock.
+    if ModCallbacks.MC_POST_COMPLETION_EVENT and CompletionType then
+        local C=CompletionType
+        local completions={
+            [C.ISAAC]="Isaac",[C.BLUE_BABY]="Chest",[C.SATAN]="Satan",[C.LAMB]="Dark",
+            [C.MEGA_SATAN]="Mega",[C.HUSH]="Hush",[C.MOTHER]="Mother",[C.BEAST]="Beast",
+            [C.DELIRIUM]="Void",[C.ULTRA_GREEDIER]="Greed"
+        }
+        mod:AddCallback(ModCallbacks.MC_POST_COMPLETION_EVENT,function(_,code)
+            local route=completions[code]
+            if active and route and Routes.finalRoom(route,game:GetLevel()) then record(route,"event."..code) end
+        end)
+    end
+    local function sample(p,level)
+        event(table.concat({"frame",frames,level:GetStage(),level:GetCurrentRoomIndex(),
+            math.floor(p.Position.X),math.floor(p.Position.Y),p:GetHearts(),p:GetSoulHearts(),status}," "))
+    end
+    local function won(ending)
+        if not checkpoint or checkpoint~=target() then return false end
+        local level,p=game:GetLevel(),Isaac.GetPlayer(0)
+        if checkRoom~=level:GetCurrentRoomIndex() or not Routes.finalRoom(checkpoint,level)
+            or not p or p:IsDead() then return false end
+        if checkpoint=="Rush" and not Routes.rushComplete(game:GetRoom(),level) then return false end
+        sample(p,level)
+        event(table.concat({"final",checkpoint,checkRoom,level:GetStage(),frames,proof,ending}," "))
+        finish("win")
+        return true
+    end
+    mod:AddCallback(ModCallbacks.MC_POST_GAME_END,function(_,dead)
+        -- Beast and Mega Satan can transition straight to an ending.
+        if active and not dead and (checkpoint=="Mega" or checkpoint=="Beast") and won("ending") then return end
+        finish(dead and "death" or "wrong-ending")
     end)
     mod:AddCallback(ModCallbacks.MC_POST_UPDATE,function()
         if not active then return end
@@ -199,7 +229,6 @@ do
         local hp=p:GetHearts()+p:GetSoulHearts()
         signature=(signature*31+mask*997+math.floor(p.Position.X*10)*311+
             math.floor(p.Position.Y*10)*173+hp*89+id*11+stage) & 0x7fffffff
-        local target=game:IsGreedMode() and "Greed" or Routes.names[routeIndex]
         if room:IsClear() then
             -- Permit long loot sweeps, but not an oscillation between
             -- the same cells or an endless sequence of repeated goals.
@@ -209,12 +238,12 @@ do
                 visitedCells[cell]=true
                 if goalKey then visitedGoals[goalKey]=true end
             end
-            if target=="Rush" and room:GetType()==RoomType.ROOM_BOSSRUSH and progress.rush then
-                checkpoint,checkRoom="Rush",id
-                event("boss Rush "..id)
+            if target()=="Rush" and Routes.rushComplete(room,level) then record("Rush","flag.33") end
+            if checkpoint then
+                cleared=cleared+1
+                if cleared>=3 and won("clear") then return end
             end
-            if checkpoint==target and checkRoom==id and not p:IsDead() then return finish("win") end
-        else clearSince=nil end
+        else clearSince,cleared=nil,0 end
         if clearSince and frames-clearSince>1050 then return finish("stuck") end
         if frames-roomTime>13500 or frames>135000 then return finish("timeout") end
         if frames%90==1 then
@@ -230,8 +259,7 @@ do
                 event("aim "..mask.." "..tostring(charging and charging.held).." "..table.concat(list," / "))
             end
             event("digest "..frames.." "..signature)
-            event(table.concat({"frame",frames,game:GetLevel():GetStage(),game:GetLevel():GetCurrentRoomIndex(),
-                math.floor(p.Position.X),math.floor(p.Position.Y),p:GetHearts(),p:GetSoulHearts(),status}," "))
+            sample(p,level)
         end
     end)
     local advancing=false

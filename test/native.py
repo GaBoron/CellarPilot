@@ -12,6 +12,16 @@ BASE_NAMES = ("以撒", "抹大拉", "该隐", "犹大", "???", "夏娃", "参�
               "伊甸", "游魂", "莉莉丝", "店主", "亚玻伦", "遗骸", "伯大尼", "雅各和以扫")
 NAMES = dict(zip(PLAYERS, BASE_NAMES + tuple("堕化" + n for n in BASE_NAMES[:-1]) + ("堕化雅各",)))
 ROUTES = ("Chest", "Dark", "Mega", "Rush", "Hush", "Void", "Mother", "Beast", "Isaac", "Satan", "Greed")
+# Independent checks for recorded evidence, including logs from older drivers.
+# Each tuple contains legal stages, final NPC type.variant and completion event.
+FINALS = {
+    "Chest": ((11,), "102.1", 4), "Dark": ((11,), "273.0", 5),
+    "Mega": ((11,), "275.0", 6), "Rush": ((5, 6), "flag.33", None),
+    "Hush": ((9,), "407.0", 9), "Void": ((12,), "412.0", 12),
+    "Mother": ((7, 8), "912.10", 13), "Beast": ((13,), "951.0", 14),
+    "Isaac": ((10,), "102.0", 1), "Satan": ((10,), "84.10", 2),
+    "Greed": ((7,), "406.1", 11),
+}
 
 
 def matrix(seed):
@@ -89,12 +99,37 @@ def _event(row, name, values):
     elif name == "boss":
         boss, room = values
         row.update(boss=boss, boss_room=int(room))
+    elif name == "final":
+        route, room, stage, frames, proof, method = values
+        if ("proof" in row or row.get("boss") != route or row.get("boss_room") != int(room)
+                or row.get("room") != int(room) or row.get("stage") != int(stage)
+                or row["frames"] != int(frames)):
+            raise ValueError("missing or conflicting boss evidence")
+        row.update(final_route=route, final_room=int(room), final_stage=int(stage), final_frame=int(frames),
+                   proof=proof, method=method)
     elif name == "result":
         value, outcome, frames, target = values
         if outcome not in TERMINAL or int(frames) < row["frames"]:
             raise ValueError("invalid outcome or frame count")
         row.update(result=outcome, claimed=outcome, frames=int(frames), target=target,
                    result_seed=int(value))
+
+
+def _valid_final(row):
+    route = row["route"]
+    stages, npc, event = FINALS[route]
+    if row.get("final_route") != route or row["final_stage"] not in stages:
+        return False
+    room = row["final_room"]
+    if ((route == "Rush" and room != -5) or (route == "Mega" and room != -7)
+            or (room in (-5, -7) and route not in ("Rush", "Mega"))):
+        return False
+    if (row["room"] != room or row["boss_room"] != room or row["stage"] != row["final_stage"]
+            or row["frames"] != row["final_frame"]):
+        return False
+    if row["method"] != "clear" and not (row["method"] == "ending" and route in ("Mega", "Beast")):
+        return False
+    return row["proof"] == npc or (event is not None and row["proof"] == f"event.{event}")
 
 
 def _validate(row):
@@ -116,6 +151,8 @@ def _validate(row):
             problems.append("wrong-boss")
         elif "boss" not in row:
             problems.append("no-boss")
+        elif not _valid_final(row):
+            problems.append("invalid-final" if "proof" in row else "missing-final")
         if "killer" in row or row["frames"] == 0 or "room" not in row:
             problems.append("invalid-win")
     if row["result"] == "mismatch":
@@ -214,7 +251,7 @@ COLUMNS = {
     "room": "最后采样房间", "frames": "逻辑帧数", "seconds": "游戏时间（秒）",
     "status": "最后采样动作", "requests": "使用请求数", "actions": "使用请求明细（含炸弹）",
     "callbacks": "游戏使用回调（空白表示无记录）",
-    "killer": "致死来源", "spawner": "来源生成者",
+    "proof": "终点证据", "method": "完成方式", "killer": "致死来源", "spawner": "来源生成者",
     "damage_flags": "伤害标志", "boss": "击杀目标", "boss_room": "击杀房间", "claimed": "引擎报告",
 }
 

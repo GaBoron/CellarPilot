@@ -67,13 +67,34 @@ local function addExit(map,state,pos,kind,key)
     end
 end
 
-local function grid(room, flying,state,goals)
+-- Cache only immutable geometry for the current room. Every update still
+-- reads collisions, entity states, destructibles and protected pickups.
+local function geometry(room,level,floor)
     local origin = room:GetGridPosition(0)
-    local width = room:GetGridWidth()
-    local map = {x=origin.X,y=origin.Y,width=width,cells={},solid={},exits={},plates={},
+    local width,size=room:GetGridWidth(),room:GetGridSize()
+    local id,shape=Routes.current(level),room:GetRoomShape()
+    local g=floor.geometry
+    if g and g.id==id and g.width==width and g.size==size and g.shape==shape
+        and g.x==origin.X and g.y==origin.Y then return g end
+    g={id=id,shape=shape,x=origin.X,y=origin.Y,width=width,size=size}
+    for i=0,size-1 do
+        local pos=room:GetGridPosition(i)
+        local cell={X=pos.X,Y=pos.Y,x=pos.X,y=pos.Y,inside=room:IsPositionInRoom(pos,8)}
+        -- Nav.reachable checks the live walkable set before visiting a neighbor.
+        cell.links={i-1,i+1,i-width,i+width}
+        if i%width==0 then cell.links={i+1,i-width,i+width}
+        elseif i%width==width-1 then cell.links={i-1,i-width,i+width} end
+        g[i]=cell
+    end
+    floor.geometry=g
+    return g
+end
+
+local function grid(room, flying,state,goals,g)
+    local map = {x=g.x,y=g.y,width=g.width,cells={},solid={},exits={},plates={},
         walls={},blocks={},bystanders={},spikes={},blasts={},tnt={}}
-    for i=0,room:GetGridSize()-1 do
-        local pos = room:GetGridPosition(i)
+    for i=0,g.size-1 do
+        local pos = g[i]
         local collision = room:GetGridCollision(i)
         local entity = room:GetGridEntity(i)
         local kind = entity and entity:GetType()
@@ -86,9 +107,9 @@ local function grid(room, flying,state,goals)
         end
         local mushroom=kind==Grid.GRID_ROCK_ALT and entity.State~=2
         map.solid[i] = collision >= Collision.COLLISION_OBJECT or mushroom
-        if not wall and kind ~= Grid.GRID_DOOR and room:IsPositionInRoom(pos, 8)
+        if not wall and kind ~= Grid.GRID_DOOR and pos.inside
             and (flying or (collision == Collision.COLLISION_NONE and not spikes and not mushroom)) then
-            map.cells[i] = point(pos)
+            map.cells[i] = pos
             if kind == Grid.GRID_TRAPDOOR then
                 addExit(map,state,pos,entity:GetVariant()==1 and "Void" or "Descend","exit"..i)
             end
@@ -96,7 +117,7 @@ local function grid(room, flying,state,goals)
         if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 and entity.State==0 then
             map.plates[i]=map.cells[i]
         elseif kind and state then
-            Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant())
+            Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant(),entity.State)
             Obstacles.grid(map,i,pos,kind,entity:GetVariant(),collision)
         end
     end
@@ -114,13 +135,13 @@ local function doors(room, level, state)
             local locked = (kind == RoomKind.ROOM_TREASURE or kind == RoomKind.ROOM_PLANETARIUM)
                 and not door:IsOpen() and door:IsLocked()
             if kind==RoomKind.ROOM_SHOP or kind==RoomKind.ROOM_LIBRARY or kind==RoomKind.ROOM_CHEST
-                or (branch=="Alt" and (state.route=="Mother" or state.route=="Auto") and state.stage<=2) then
+                or (branch=="Alt" and (state.gate=="water" or (state.route=="Auto" and state.stage<=2))) then
                 locked=not door:IsOpen() and door:IsLocked()
             end
             local photo=branch=="Alt" and state.route=="Beast" and state.photo and state.stage==6
             local mirror=branch=="Mirror" and (state.lost or state.mirror)
-            local toll=branch=="Alt" and state.route=="Mother" and state.autoUse and state.stage>=5
-                and state.stage<=6 and state.fragment2 and not state.role.fragile and state.role.hp>=10
+            local toll=branch=="Alt" and state.gate=="mausoleum" and state.autoUse
+                and state.fragment2 and not state.role.fragile and state.role.hp>=10
             if label and id~=GridRooms.NO_ROOM_IDX and (door:IsOpen() or locked or photo or mirror or toll) then
                 local desc = id>=0 and level:GetRoomByIdx(id)
                 if desc and desc.SafeGridIndex >= 0 then id = desc.SafeGridIndex end
@@ -142,7 +163,8 @@ end
 
 local function link(map,diagonal)
     for i, cell in pairs(map.cells) do
-        cell.links = {}
+        cell = {x=cell.x,y=cell.y,links={}}
+        map.cells[i]=cell
         for _, j in ipairs({i-1,i+1,i-map.width,i+map.width}) do
             local other = map.cells[j]
             if other and math.abs(other.x-cell.x) <= 40 then
@@ -175,7 +197,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         if state.room==RoomKind.ROOM_DEVIL then progress.devilVisited=true end
         if state.room==RoomKind.ROOM_BOSS then progress.floor.bossCleared=true end
     end
-    local map = grid(room,flying,state,goals)
+    local map = grid(room,flying,state,goals,geometry(room,level,progress.floor))
     map.spectral=p.spectral
     map.cover=p.spectral and map.walls or map.solid
     for _, e in ipairs(entities) do
@@ -242,6 +264,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             b.buffer, b.weight = 10, 1.2
             if kind == Entity.ENTITY_BOMB then
                 b.size, b.buffer, b.weight = 78, 20, 0.3
+                if (b.x-p.x)^2+(b.y-p.y)^2<140^2 then map.nearBomb=true end
             end
             threats[#threats+1] = b
         elseif kind==Entity.ENTITY_FIREPLACE and variant==4 and state and state.autoUse
@@ -257,9 +280,16 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             map.cells[Nav.index(map,b.x,b.y)] = nil
             if kind==Entity.ENTITY_FIREPLACE and variant<=3 then Obstacles.entity(map,e,"fire") end
         elseif e:IsActiveEnemy(false) and not e:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
+            if kind==Entity.ENTITY_DARK_ESAU then map.pursued=true end
             local b = body(e)
             b.vulnerable, b.hp = e:IsVulnerableEnemy(), e.HitPoints
             b.kind,b.boss,b.variant = kind,e:IsBoss(),variant
+            if b.boss and e.GetSprite then
+                local sprite=e:GetSprite()
+                b.animation,b.animFrame=sprite:GetAnimation(),sprite:GetFrame()
+                local npc=e.ToNPC and e:ToNPC()
+                b.state=npc and npc.State
+            end
             b.buffer, b.weight = 47, 0.19
             enemies[#enemies+1]=b
             -- A nest spawns threats but does no contact damage itself.
@@ -291,11 +321,14 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         end
     end
     Routes.observe(progress,room,level,enemies)
-    Opportunities.room(state,room,level,goals)
+    Opportunities.room(state,room,level,goals,map)
     local diagonal=state and autoUse and not flying and not state.role.fragile and state.role.hp>=4
         and state.room~=RoomKind.ROOM_SACRIFICE and not state.lowGate and #threats==0
         and p.speed<=7.5 and next(map.spikes)
-    link(map,diagonal)
+    -- Patrol costs depend on the actual degree. Sacrifice can add a cell.
+    if diagonal or map.patrol or (state and state.room==RoomKind.ROOM_SACRIFICE) then
+        link(map,diagonal)
+    end
     for _, exit in ipairs(map.exits) do goals[#goals+1] = exit end
     return map, enemies, threats, goals, clear and doors(room,level,state) or {}, state
 end

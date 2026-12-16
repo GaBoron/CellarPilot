@@ -97,13 +97,18 @@ end
 local function axis(positive,negative)
     return (input(positive) or 0)-(input(negative) or 0)
 end
-local function move()
+local function move(radius)
     local p,v=player.Position,player.Velocity
     local x,y=axis(1,0),axis(3,2)
-    local speed=5.5/math.max(1,math.sqrt(x*x+y*y))
+    local speed=5.5*player.MoveSpeed/math.max(1,math.sqrt(x*x+y*y))
     v.X,v.Y=v.X*0.75+x*speed*0.25,v.Y*0.75+y*speed*0.25
-    if not blocked(p.X+v.X,p.Y) then p.X=p.X+v.X end
-    if not blocked(p.X,p.Y+v.Y) then p.Y=p.Y+v.Y end
+    local function fits(px,py)
+        if not radius then return not blocked(px,py) end
+        return not (blocked(px-radius,py-radius) or blocked(px+radius,py-radius)
+            or blocked(px-radius,py+radius) or blocked(px+radius,py+radius))
+    end
+    if fits(p.X+v.X,p.Y) then p.X=p.X+v.X else v.X=0 end
+    if fits(p.X,p.Y+v.Y) then p.Y=p.Y+v.Y else v.Y=0 end
 end
 function api.run(mode,seed,limit,interval)
     init()
@@ -111,7 +116,14 @@ function api.run(mode,seed,limit,interval)
     local trace, tears, hits, lastHit, lastShot = {},{},0,-50,-15
     local route = mode=="route" or mode=="maze"
     local boss = mode=="boss"
-    local foes = route and 0 or (mode=="crossfire" and 2 or 1)
+    local moving = mode=="strafe"
+    local volley = mode=="volley"
+    local complex = moving or volley
+    if complex then
+        player.MoveSpeed=math.random(85,145)/100
+        player.TearRange=math.random(180,310)
+    end
+    local foes = route and 0 or ((mode=="crossfire" or moving) and 2 or 1)
     local coin
     if route then
         door,clear=true,true
@@ -121,12 +133,13 @@ function api.run(mode,seed,limit,interval)
         function coin:IsShopItem() return false end
         entities[1]=coin
     end
-    if mode=="pillars" or mode=="maze" then
+    if mode=="pillars" or mode=="maze" or volley then
         for row=2,6 do rocks[row*15+7]=true end
     end
     for i=1,foes do
         local e=entity(10,math.random(360,500),math.random(42,278),boss and 24 or 13)
-        e.HitPoints=boss and 15 or 4
+        e.HitPoints=(boss or volley) and 15 or 4
+        if moving then e.Velocity.Y=i==1 and 2.1 or -2.1 end
         entities[i]=e
     end
     local p=player.Position
@@ -139,7 +152,7 @@ function api.run(mode,seed,limit,interval)
     end
     for frame=1,limit do
         step(frame==1 and Keyboard.KEY_F8 or nil)
-        move()
+        move(complex and player.Size)
         if coin and distance(coin.Position,p)<20 then entities,coin={},nil end
         if door and p.X>524 and math.abs(p.Y-160)<18 then
             return finish(coin and "missed coin" or "win")
@@ -147,14 +160,16 @@ function api.run(mode,seed,limit,interval)
         if exit and distance(p,vec(280,160))<20 then return finish("win") end
         local sx,sy=axis(5,4),axis(7,6)
         if (sx~=0 or sy~=0) and tick-lastShot>=10 then
-            tears[#tears+1]={pos=vec(p.X,p.Y),vx=sx*10,vy=sy*10,age=0}
+            local drift=complex and 0.5 or 0
+            tears[#tears+1]={pos=vec(p.X,p.Y),vx=sx*10+player.Velocity.X*drift,
+                vy=sy*10+player.Velocity.Y*drift,age=0}
             lastShot=tick
         end
         for k=#tears,1,-1 do
             local t=tears[k]
             local q=t.pos
             q.X,q.Y,t.age=q.X+t.vx,q.Y+t.vy,t.age+1
-            if blocked(q.X,q.Y) or t.age>26 then
+            if blocked(q.X,q.Y) or t.age*10>player.TearRange then
                 table.remove(tears,k)
             else
                 for _,e in ipairs(entities) do
@@ -184,10 +199,20 @@ function api.run(mode,seed,limit,interval)
                     if mode=="pursuit" then
                         v.X,v.Y=dx*2,dy*2
                         q.X,q.Y=q.X+v.X,q.Y+v.Y
-                    elseif frame%(boss and 19 or 32)==0 then
-                        local b=entity(9,q.X,q.Y,5)
-                        b.Velocity=vec(dx*5,dy*5)
-                        entities[#entities+1]=b
+                    else
+                        if moving then
+                            if q.Y<44 or q.Y>276 then v.Y=-v.Y end
+                            q.Y=q.Y+v.Y
+                        end
+                        if frame%((boss or volley) and 19 or 32)==0 then
+                            local fan=volley and 2 or 0
+                            for j=-fan,fan do
+                                local c,s=math.cos(j*0.24),math.sin(j*0.24)
+                                local b=entity(9,q.X,q.Y,5)
+                                b.Velocity=vec((dx*c-dy*s)*5,(dy*c+dx*s)*5)
+                                entities[#entities+1]=b
+                            end
+                        end
                     end
                 end
             elseif e.Type==9 then
@@ -198,8 +223,11 @@ function api.run(mode,seed,limit,interval)
         end
         if hits>=6 then return finish("dead") end
         if interval>0 and frame%interval==0 then
-            trace[#trace+1]=string.format("%d %s (%d,%d) hp=%d aim=%d,%d",frame,status,
-                math.floor(p.X),math.floor(p.Y),6-hits,sx,sy)
+            local foe=entities[1]
+            local target=foe and foe.Type==10 and string.format(" enemy=(%.0f,%.0f) hp=%d",
+                foe.Position.X,foe.Position.Y,foe.HitPoints) or ""
+            trace[#trace+1]=string.format("%d %s (%d,%d) hp=%d aim=%d,%d%s",frame,status,
+                math.floor(p.X),math.floor(p.Y),6-hits,sx,sy,target)
         end
     end
     return finish("timeout")

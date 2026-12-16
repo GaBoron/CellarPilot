@@ -20,7 +20,7 @@ async def main():
             await session.initialize()
             names = [tool.name for tool in (await session.list_tools()).tools]
             assert set(names) == {"simulate", "benchmark", "check_controls"}
-            cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze"]
+            cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze", "strafe", "volley"]
             if len(sys.argv) > 1:
                 tasks = [(sys.argv[1], json.loads(sys.argv[2]))]
             else:

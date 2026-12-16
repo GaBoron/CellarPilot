@@ -131,7 +131,7 @@ function World.scan(room, level, player)
             end
         elseif kind == Entity.ENTITY_PROJECTILE or kind == Entity.ENTITY_BOMB then
             local b = body(e)
-            b.buffer, b.weight = 15, 1.8
+            b.buffer, b.weight = 10, 1.2
             if kind == Entity.ENTITY_BOMB then
                 b.size, b.buffer, b.weight = 78, 20, 0.3
             end

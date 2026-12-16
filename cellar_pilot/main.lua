@@ -4,7 +4,7 @@ local Combat = include("combat")
 local World = include("world")
 local game = Game()
 local enabled, combatOnly, running = false, false, false
-local graph, skipped, goalKey, since, bestDistance
+local graph, skipped, goalKey, since, bestDistance, fight
 local held, pressed, owner
 local status, noticeUntil = "", 0
 
@@ -14,7 +14,7 @@ end
 
 local function enterRoom()
     release()
-    skipped, goalKey = {}, nil
+    skipped, goalKey, fight = {}, nil, {}
 end
 
 local function reset()
@@ -110,7 +110,7 @@ local function update()
     else
         status = "Combat"
     end
-    local mx,my,sx,sy = Combat.plan(map,seen,p,enemies,threats,goal)
+    local mx,my,sx,sy = Combat.plan(map,seen,p,enemies,threats,goal,fight)
     if player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
         or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
         or player:HasWeaponType(WeaponType.WEAPON_MONSTROS_LUNGS) then

@@ -44,9 +44,13 @@ function Nav.waypoint(map, seen, p, goal)
     -- Align before rounding a corner. Otherwise inertia can wedge the player
     -- against the previous obstacle even when the cell path is valid.
     local here = map.cells[Nav.index(map, p.x, p.y)]
-    if here and ((nextCell.x == here.x and abs(p.x-here.x) > 12)
-        or (nextCell.y == here.y and abs(p.y-here.y) > 12)) then
-        return here
+    if here then
+        local ox = nextCell.x == here.x and p.x-here.x or 0
+        local oy = nextCell.y == here.y and p.y-here.y or 0
+        if abs(ox)+abs(oy) > 12 then
+            local side = Nav.index(map, nextCell.x+ox*2, nextCell.y+oy*2)
+            if not map.cells[side] then return here end
+        end
     end
     return nextCell
 end

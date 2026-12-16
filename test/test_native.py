@@ -195,7 +195,7 @@ class EngineTests(unittest.TestCase):
             REPENTOGON=true
             MainMenuType={TITLE=1,SAVES=2,GAME=3}
             ModCallbacks=setmetatable({},{__index=function(_,k) return k end})
-            InputHook={IS_ACTION_TRIGGERED=1}
+            InputHook={IS_ACTION_PRESSED=0,IS_ACTION_TRIGGERED=1,GET_ACTION_VALUE=2}
             ButtonAction={ACTION_MENUCONFIRM=14}
             EntityType={ENTITY_ISAAC=102,ENTITY_SATAN=84,ENTITY_THE_LAMB=273,ENTITY_MEGA_SATAN_2=275,
                 ENTITY_HUSH=407,ENTITY_MOTHER=912,ENTITY_BEAST=951,ENTITY_DELIRIUM=412,ENTITY_ULTRA_GREED=406}
@@ -374,9 +374,12 @@ class EngineTests(unittest.TestCase):
             render(179)
             assert(menu==2 and view.X==40 and view.Y==115 and not input())
             render(1)
-            assert(not cb.MC_MENU_INPUT_ACTION(nil,nil,0,14))
             assert(not cb.MC_MENU_INPUT_ACTION(nil,nil,1,15))
-            assert(input() and not input())
+            assert(input() and input())
+            assert(cb.MC_MENU_INPUT_ACTION(nil,nil,0,14))
+            assert(cb.MC_MENU_INPUT_ACTION(nil,nil,2,14)==1)
+            render(4)
+            assert(not input())
             menu=3
             render(45)
             assert(not started)

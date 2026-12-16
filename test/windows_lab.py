@@ -191,9 +191,37 @@ def restore(before, archive):
     recycle([*disposable, archive])
 
 
-def monitor(job, output, seconds, previous):
+def decline_self_update(desktop, launcher_pid):
+    # Only the private launcher's version prompt, never another dialog.
+    # Keep the installed build for the entire benchmark.
+    for hwnd in desktop.EnumDesktopWindows():
+        if (win32process.GetWindowThreadProcessId(hwnd)[1] != launcher_pid
+                or win32gui.GetClassName(hwnd) != "#32770"
+                or win32gui.GetWindowText(hwnd) != "REPENTOGON Launcher Updater"):
+            continue
+        labels = []
+
+        def collect(child, _):
+            if win32gui.GetClassName(child) == "Static":
+                labels.append(win32gui.GetWindowText(child))
+            return True
+
+        win32gui.EnumChildWindows(hwnd, collect, None)
+        prompt = (r"An update is available for the launcher\.\s+It will update from version "
+                  r"[\w.-]+ to version [\w.-]+\.\s+Do you want to update now\?")
+        if any(re.fullmatch(prompt, label) for label in labels):
+            button = win32gui.GetDlgItem(hwnd, win32con.IDNO)
+            require(button and win32gui.GetClassName(button) == "Button", "Missing No button")
+            win32gui.PostMessage(hwnd, win32con.WM_COMMAND, win32con.IDNO, button)
+            print("Declined launcher self-update on private desktop.", flush=True)
+            return True
+    return False
+
+
+def monitor(job, output, seconds, previous, desktop, launcher_pid):
     deadline = time.monotonic() + seconds
     offset, tail = 0, b""
+    declined = False
     while time.monotonic() < deadline:
         time.sleep(0.5)
         running = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)
@@ -203,6 +231,8 @@ def monitor(job, output, seconds, previous):
                         "Engine attempted to launch Steam. Stopping the private job.")
             except psutil.NoSuchProcess:
                 continue
+        if not declined and not offset and launcher_pid in (running or ()):
+            declined = decline_self_update(desktop, launcher_pid)
         if ENGINE_LOG.exists() and ENGINE_LOG.stat().st_mtime_ns != previous:
             with ENGINE_LOG.open("rb") as src:
                 src.seek(offset)
@@ -258,7 +288,7 @@ def run_private(output, seconds, previous, menu_slot1=False):
         command = f'"{LAUNCHER}" --isaac="{GAME}\\isaac-ng.exe"'
         if not menu_slot1:
             command += " --set-stage=1"
-        proc, thread, _, _ = win32process.CreateProcess(
+        proc, thread, launcher_pid, _ = win32process.CreateProcess(
             str(LAUNCHER), command, None, None, False, win32con.CREATE_SUSPENDED, None, str(LAUNCHER.parent), startup)
         stack.callback(proc.Close)
         stack.callback(thread.Close)
@@ -270,7 +300,7 @@ def run_private(output, seconds, previous, menu_slot1=False):
         stack.callback(stop_job, desktop, job)
         check_client()
         win32process.ResumeThread(thread)
-        monitor(job, output, seconds, previous)
+        monitor(job, output, seconds, previous, desktop, launcher_pid)
 
 
 def main(args):

@@ -54,21 +54,32 @@ do
             return
         end
         local ticks,settled,loaded=0,0,0
-        local target
+        local target,confirmFrame,title,natural
         local function safeSelection()
             return MenuManager.GetActiveMenu()==M.SAVES and SaveMenu.IsDeleteActive()==false
                 and SaveMenu.GetSelectedElement()==0
         end
         mod:AddCallback(ModCallbacks.MC_MENU_INPUT_ACTION,function(_,_,hook,action)
-            if not queue[index] or confirmed or settled<90 or hook~=InputHook.IS_ACTION_TRIGGERED
-                or action~=ButtonAction.ACTION_MENUCONFIRM then return end
+            if not queue[index] or selected or action~=ButtonAction.ACTION_MENUCONFIRM then return end
+            local value=hook==InputHook.GET_ACTION_VALUE and 1 or true
+            if not target and ticks>=60 and ticks<64 and MenuManager.GetActiveMenu()==M.TITLE then
+                if not title then title=true event("menu title") end
+                return value
+            end
+            if settled<90 then return end
+            -- Rendering can poll before the next logic tick. Keep one short
+            -- pulse behind the live slot and delete-state checks.
+            if confirmed then
+                if ticks-confirmFrame<4 and safeSelection() then return value end
+                return
+            end
             if not safeSelection() then
                 abort("unsafe selection")
                 return false
             end
-            confirmed=true
+            confirmed,confirmFrame=true,ticks
             event("menu confirm 1")
-            return true
+            return value
         end)
         mod:AddCallback(ModCallbacks.MC_MAIN_MENU_RENDER,function()
             if index>1 or not queue[index] or pending or active then return end
@@ -78,7 +89,12 @@ do
             if ticks%30==0 then event("menu tick "..ticks.." view "..menu.." slot "..rawSlot) end
             if not target then
                 if ticks<90 then return end
-                if menu~=M.TITLE then return abort("unexpected title "..tostring(menu)) end
+                if menu~=M.TITLE and menu~=M.SAVES then return abort("unexpected title "..tostring(menu)) end
+                if menu==M.SAVES then
+                    natural,target=true,MenuManager.GetViewPosition()
+                    event("menu reached saves")
+                    return
+                end
                 -- SetActiveMenu changes the index only in 1.1.2g. The
                 -- difference of the two projections is the view offset.
                 local zero=Vector(0,0)
@@ -105,6 +121,7 @@ do
             else
                 settled=settled+1
             end
+            if natural then target=view end
         end)
     end
     local function finish(reason)

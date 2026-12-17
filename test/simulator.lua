@@ -204,6 +204,36 @@ function api.check()
     door,entities=true,{}
     step(Keyboard.KEY_F8)
     assert(input(A.ACTION_RIGHT)==1)
+    -- Found Soul is enumerated as another player when the trinket is picked up.
+    -- Only the owner should receive input, even when twins are in the roster.
+    local getPlayer=Isaac.GetPlayer
+    local baby=entity(EntityType.ENTITY_PLAYER,120,160,8)
+    baby.Variant,baby.SubType,baby.ControllerIndex=1,BabySubType.BABY_FOUND_SOUL,0
+    local esau=entity(EntityType.ENTITY_PLAYER,85,160,10)
+    esau.ControllerIndex=0
+    function esau:GetPlayerType() return PlayerType.PLAYER_ESAU end
+    function Isaac.GetPlayer(i) return ({player,baby,esau})[i+1] end
+    player.ControllerIndex,count=0,2
+    step()
+    assert(input(A.ACTION_RIGHT)==1 and input(A.ACTION_RIGHT,baby)==nil,"Found Soul stopped Auto")
+    count=1
+    step()
+    assert(input(A.ACTION_RIGHT)==1)
+    local role=player.GetPlayerType
+    function player:GetPlayerType() return PlayerType.PLAYER_JACOB end
+    count=3
+    step()
+    assert(input(A.ACTION_RIGHT)==1 and input(A.ACTION_RIGHT,esau)==1 and input(A.ACTION_RIGHT,baby)==nil)
+    count,player.GetPlayerType=2,role
+    baby.ControllerIndex=1
+    step()
+    assert(input(A.ACTION_RIGHT)==nil,"independent controller")
+    baby.ControllerIndex,baby.SubType=0,BabySubType.BABY_SPIDER
+    step(Keyboard.KEY_F8)
+    assert(input(A.ACTION_RIGHT)==nil,"ordinary co-op baby")
+    count,Isaac.GetPlayer=1,getPlayer
+    step(Keyboard.KEY_F8)
+    assert(input(A.ACTION_RIGHT)==1)
     cb[C.MC_PRE_GAME_EXIT]()
     assert(input(A.ACTION_RIGHT)==nil)
     init()
@@ -222,7 +252,7 @@ function api.check()
     player.safeUntil=tick+30
     for _=1,4 do step() end
     assert(status:find("Break out"),"ignored damage cooldown")
-    return {controls="pass",charge="pass",handoff="pass",fragile="pass"}
+    return {controls="pass",charge="pass",handoff="pass",fragile="pass",companion="pass"}
 end
 
 local function blocked(x,y)

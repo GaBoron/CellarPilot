@@ -103,15 +103,34 @@ local function drive(mx,my,sx,sy,player,use)
     held, owner = nextHeld, GetPtrHash(player)
 end
 
+-- A Found Soul companion appears in GetNumPlayers() but has no controller
+-- of its own. Keep its input untouched and still check everyone else.
+local function roster(first)
+    local count,other=1,nil
+    for i=1,game:GetNumPlayers()-1 do
+        local actor=Isaac.GetPlayer(i)
+        if actor.Variant==1 and actor.SubType==BabySubType.BABY_FOUND_SOUL
+            and actor.ControllerIndex==first.ControllerIndex then
+            if not progress.foundSoul then
+                log("Found Soul companion")
+                progress.foundSoul=true
+            end
+        else
+            count,other=count+1,actor
+        end
+    end
+    return count,other
+end
+
 local function update()
     if not enabled or game:IsPaused() then return release() end
     local player = Isaac.GetPlayer(0)
-    local count=game:GetNumPlayers()
+    local count,other=roster(player)
     local role=player:GetPlayerType()
     local soul
     twin=nil
     if role==PlayerType.PLAYER_THEFORGOTTEN_B or role==PlayerType.PLAYER_THESOUL_B then
-        player,soul=Forgotten.pair(player,count)
+        player,soul=Forgotten.pair(player,count,other)
         if not progress.loggedPair and (soul or count~=1) then
             local info="Forgotten first:"..role.." count:"..count
             if soul then
@@ -127,7 +146,6 @@ local function update()
         if count==1 and not soul then return release() end
         if soul then twin=GetPtrHash(soul) end
     elseif count==2 and role==PlayerType.PLAYER_JACOB then
-        local other=Isaac.GetPlayer(1)
         if other:GetPlayerType()==PlayerType.PLAYER_ESAU and other.ControllerIndex==player.ControllerIndex then
             twin=GetPtrHash(other)
         end

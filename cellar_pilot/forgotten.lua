@@ -5,13 +5,13 @@ local Nav=include("navigation")
 local T=PlayerType
 local abs,min,max=math.abs,math.min,math.max
 
-function Forgotten.pair(first,count)
+function Forgotten.pair(first,count,partner)
     local id=first:GetPlayerType()
     if id~=T.PLAYER_THEFORGOTTEN_B and id~=T.PLAYER_THESOUL_B then return end
     if (count~=1 and count~=2) or first.ControllerIndex==nil or not first.GetOtherTwin then return end
     local second=first:GetOtherTwin()
     if not second or second.ControllerIndex~=first.ControllerIndex or not second.GetOtherTwin then return end
-    if count==2 and GetPtrHash(Isaac.GetPlayer(1))~=GetPtrHash(second) then return end
+    if count==2 and (not partner or GetPtrHash(partner)~=GetPtrHash(second)) then return end
     local other=second:GetOtherTwin()
     if not other or GetPtrHash(other)~=GetPtrHash(first) then return end
     if id==T.PLAYER_THESOUL_B then first,second=second,first end

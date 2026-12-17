@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import native
 import pilot_trace
+import save_fixture
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / ".deps"))
@@ -23,6 +24,7 @@ START = """[INFO] - Lua Debug: [PilotLab] ready 34
 [INFO] - Lua Debug: [PilotLab] begin 3 685844302 2
 [INFO] - Lua Debug: [PilotLab] loadout 3 685844302 34 1 true
 [INFO] - Lua Debug: [PilotLab] profile 1
+[INFO] - Lua Debug: [PilotLab] fixture dead-god 51
 [INFO] - Lua Debug: [PilotLab] digest 1 1662676
 [INFO] - Lua Debug: [PilotLab] frame 1 1 84 320 380 2 0 Treasure
 """
@@ -76,6 +78,8 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(compare(record(91, 0))["checked_through"], 93)
         self.assertEqual(compare(record(92, 0))["frame"], 91)
         self.assertEqual(compare(record(91, 1))["by"], 90)
+        # Toggling F8 twice must not discard the segment before the fault.
+        self.assertEqual(compare(record(91, 0) + "\n" + record(92, 0))["checked_through"], 93)
         with self.assertRaises(ValueError):
             compare(record(91, 0).replace("82 90 ", "82 89 "))
 
@@ -106,6 +110,8 @@ class NativeTests(unittest.TestCase):
         for old, new, issue in [
             ("profile 1", "profile 0", "profile"),
             ("profile 1", "", "profile"),
+            ("fixture dead-god 51", "", "profile"),
+            ("fixture dead-god 51", "fixture dead-god 50", "invalid-fixture"),
             ("profile 1", "profile 0\n[PilotLab] profile 1", "slot-changed"),
             ("34 1 true", "34 1 false", "profile"),
             ("34 1 true", "34 0 true", "loadout-mismatch"),
@@ -137,6 +143,7 @@ class NativeTests(unittest.TestCase):
     def test_greedier_and_wrong_room(self):
         log = """[PilotLab] begin 32 767903702 12
 [PilotLab] profile 1
+[PilotLab] fixture dead-god 51
 [PilotLab] loadout 32 767903702 0 3 true
 [PilotLab] frame 7777 7 56 300 280 0 2 Combat
 [PilotLab] boss Greed 56
@@ -188,7 +195,7 @@ class NativeTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     """Exercise the private driver with a synthetic menu and no game process."""
 
-    def engine(self, menu=True, job=(1, 5, 2063228875)):
+    def engine(self, menu=True, job=(1, 5, 2063228875), reference=None):
         lua = LuaRuntime()
         lua.globals().actor, lua.globals().route, lua.globals().seed = job
         lua.execute("""
@@ -211,6 +218,12 @@ class EngineTests(unittest.TestCase):
             RoomType={ROOM_BOSSRUSH=17}
             events,cb={},{}
             mod={AddCallback=function(_,key,f) cb[key]=f end}
+            Trace={close=function() flushed=true end}
+            CallbackPriority={EARLY=-100}
+            function mod:AddPriorityCallback(key,priority,f)
+                assert(key=="MC_POST_UPDATE" and priority==-100)
+                cb.early=f
+            end
             local vec={
                 __add=function(a,b) return Vector(a.X+b.X,a.Y+b.Y) end,
                 __sub=function(a,b) return Vector(a.X-b.X,a.Y-b.Y) end
@@ -245,7 +258,9 @@ class EngineTests(unittest.TestCase):
             Isaac={
                 GetPlayer=function() return player end,
                 DebugString=function(s) table.insert(events,s) end,
-                GetPersistentGameData=function() return {Unlocked=function(_,id) return id==29 and unlocked end} end,
+                GetPersistentGameData=function() return {Unlocked=function(_,id)
+                    return id~=missingFlag and unlocked
+                end} end,
                 WorldToMenuPosition=function(n,v) return Vector(20-30*n,40-70*n) end,
                 StartNewGame=function(id,_,diff,value,custom)
                     assert(id==actor and diff==game.Difficulty and value==seed and custom)
@@ -253,7 +268,15 @@ class EngineTests(unittest.TestCase):
                 end
             }
             function render(n) for i=1,n do cb.MC_MAIN_MENU_RENDER() end end
-            function update(n) for i=1,n do cb.MC_POST_UPDATE() end end
+            tick=0
+            function game:GetFrameCount() return tick end
+            function update(n)
+                for i=1,n do
+                    tick=tick+1
+                    if cb.early then cb.early() end
+                    cb.MC_POST_UPDATE()
+                end
+            end
             function input() return cb.MC_MENU_INPUT_ACTION(nil,nil,1,14) end
             function begin()
                 render(180) assert(input()) menu=3
@@ -265,9 +288,10 @@ class EngineTests(unittest.TestCase):
             function kill(kind,variant) cb.MC_POST_NPC_DEATH(nil,{Type=kind,Variant=variant}) end
         """)
         lua.globals().Routes = lua.execute((HERE.parent / "cellar_pilot/routes.lua").read_text(encoding="utf-8"))
-        script = native.queue([job]) + "\n"
+        script = native.queue([] if reference else [job], reference=reference) + "\n"
         if menu:
             script += "queue.menuSlot1=true\n"
+            script += "queue.requiredUnlocks={" + ",".join(map(str, save_fixture.REQUIRED)) + "}\n"
         lua.execute(script + (HERE / "engine.lua").read_text(encoding="utf-8"))
         return lua
 
@@ -426,6 +450,63 @@ class EngineTests(unittest.TestCase):
                 lua = self.engine()
                 lua.execute("render(180) assert(input()) menu=3\n" + change + "\nrender(31) assert(not started)")
                 self.assertIn("abort", list(lua.globals().events.values())[-1])
+
+    def test_reject_partial_profile_even_with_d6(self):
+        for flag in (637, 490, 407):
+            lua = self.engine()
+            lua.globals().missingFlag = flag
+            lua.execute("""render(180) assert(input()) menu=3
+                        cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1)
+                        render(31) assert(not started)""")
+            self.assertIn("abort profile before start", list(lua.globals().events.values())[-1])
+        lua = self.engine()
+        lua.execute("""render(180) assert(input()) menu=3
+                    cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1)
+                    render(31) assert(started)
+                    missingFlag=637
+                    cb.MC_POST_GAME_STARTED(nil,false)""")
+        self.assertIn("abort profile after start", list(lua.globals().events.values())[-1])
+
+    def test_exact_reference_frame_and_unsigned_seed(self):
+        job = (0, 1, 3310541045)
+        ref = dict(seed=job[2], start="0 1 105 Auto 139".split(), masks=[0] * 5)
+        lua = self.engine(job=job, reference=ref)
+        lua.execute("""
+            Isaac.GetPlayer(0).GetActiveItem=function() return 105 end
+            begin() update(137) assert(not enabled)
+            update(1) assert(enabled and routeIndex==1)
+            update(4) assert(flushed)
+        """)
+        events = list(lua.globals().events.values())
+        self.assertIn("[PilotLab] replay enable 139", events)
+        self.assertIn("[PilotLab] replay result 3310541045 reference-end 5 -", events)
+        self.assertEqual(native.summary(native.results(events, SEED))["pending"], 374)
+        lua = self.engine(job=job, reference=ref)
+        lua.execute("begin() update(138) assert(not enabled)")
+        self.assertIn("abort reference start mismatch", list(lua.globals().events.values())[-1])
+        for start in ("0 0 105 Auto 139", "0 1 105 Auto 0", "0 1 105 Unknown 139", "11 1 105 Auto 139"):
+            with self.assertRaises(ValueError):
+                native.queue([], reference={**ref, "start": start.split()})
+        with self.assertRaises(ValueError):
+            native.queue([], reference={**ref, "seed": 2**32})
+
+    def test_bouncing_between_two_clear_rooms(self):
+        lua = self.engine()
+        lua.execute("""
+            stage,room=5,85
+            begin()
+            function hop(n)
+                for i=1,n do room=room==85 and 86 or 85 update(8+i%2) end
+            end
+            hop(6) clear=false update(1) clear=true hop(5)
+            assert(not events[#events]:find("finish"))
+            hop(6)
+        """)
+        events = list(lua.globals().events.values())
+        self.assertTrue(any("[PilotLab] loop 5 " in entry for entry in events))
+        row, = native.summary(native.results(events, SEED))["attempts"]
+        self.assertEqual(row["result"], "stuck")
+        self.assertLess(row["frames"], 150)
 
     def test_diagnostic_bootstrap_and_stuck_timer(self):
         lua = self.engine(menu=False)

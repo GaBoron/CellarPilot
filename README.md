@@ -21,7 +21,7 @@
 
 - [蜘蛛屁股](https://isaac.huijiwiki.com/wiki/C171)和[死亡卡](https://isaac.huijiwiki.com/wiki/K14)都能造成全房伤害。能清掉同一批敌人时优先用可充能道具。打不死时再考虑减速、剩余血量和当前输出。
 - 清房后有能拿到的普通红心时先捡心。持有[回声室](https://isaac.huijiwiki.com/wiki/C700)时不直接使用卡牌、符文和胶囊，仍可用适配的复制道具。
-- [六面骰](https://isaac.huijiwiki.com/wiki/D6)会检查宝箱房、头目房、天使房、隐藏房和商店的所有底座。高价值或受保护的道具、选项组、致盲诅咒和部分轮换底座会阻止自动重掷。需要充能时优先找同房电池。
+- [六面骰](https://isaac.huijiwiki.com/wiki/D6)会一起评估房间里所有底座，包括二选一、恶魔交易和不值得替换骰子的主动道具。整组收益偏低时尝试重掷，商店和恶魔房还要有付得起的选项。优先保留有用的道具、任务物品和未看清的底座。缺充能时优先找同房电池，有两次充能时会先评估第一次的结果。
 - 主动道具、饰品和口袋物品会与当前装备比较，明显更有用时可替换。兽线保留愚者卡回程。试吃[未知胶囊](https://isaac.huijiwiki.com/wiki/胶囊)仅限 Auto 路线前四层的普通房，要求角色有血量余量或正面转化效果。不会为试吃而读取未鉴定颜色的效果。
 - 对付[寄居骷髅](https://isaac.huijiwiki.com/wiki/实体/27)会等待开盖、间歇停火并尝试预先横移。打蜘蛛巢或凹槽里的敌人时寻找能射进去的站位。蓄力攻击会等对准再松开。爆炸泪弹落点太近时，即使一直移动也可能来不及离开。
 
@@ -31,12 +31,12 @@
 
 | F9 目标 | 行为与边界 |
 | --- | --- |
-| Auto | 默认优先全家福和光柱。只持有底片时优先向下。 |
+| Auto | 默认优先全家福和光柱。只持有底片时优先向下。进入水二或灰坑二后，开启道具托管会尝试走镜子取刀。 |
 | Chest / Dark | 分别优先全家福或底片。到大教堂或阴间后，先核对所在楼层与持有的照片，再进大宝箱转层。 |
 | Mega | 优先天使房，留炸弹挑战天使拿钥匙碎片。看见超级撒但门时也会尝试已充能的爸爸的钥匙。 |
 | Rush / Hush | 估算剩余时间，赶路时减少绕路。优先进入[头目车轮战](https://isaac.huijiwiki.com/wiki/头目车轮战)或死寂入口。 |
 | Void | 优先虚空传送门，也会尝试经死寂前往。普通头目房的宝箱不会被当作精神错乱的通关奖励。 |
-| Mother | 留钥匙和炸弹，在水二和矿二检查菜刀碎片，尝试白火、镜子和[铁轨按钮](https://isaac.huijiwiki.com/wiki/按钮)。在陵墓二对准肉门发射任务刀，等待特殊心脏战完成再下楼。矿车追逐、特殊门和续局仍可能需要接管。 |
+| Mother | 留钥匙和炸弹。先找到镜子再回去碰白火，能直接穿镜的角色跳过白火。从[镜像世界](https://isaac.huijiwiki.com/wiki/镜像世界)的宝箱房拿到刀柄后原路返回。矿二尝试[铁轨按钮](https://isaac.huijiwiki.com/wiki/按钮)。在陵墓二对准肉门发射任务刀，等待特殊心脏战完成再下楼。矿车追逐、特殊门和续局仍可能需要接管。 |
 | Beast | 尝试炸标记骷髅、留愚者、拿照片后传送、开[奇怪的门](https://isaac.huijiwiki.com/wiki/奇怪的门)、拾取爸爸的便条和回溯。家的床与电视事件仍可能需要接管。 |
 | Isaac / Satan | 跳过照片，分别优先光柱或活板门。 |
 | Greed | 尝试触发竞技场波次，普通头目波结束后优先离开，不自动捐钱给贪婪机。 |
@@ -49,27 +49,30 @@
 
 ## 自动模式怎么选
 
-策略见 [strategy.lua](cellar_pilot/strategy.lua)。下表中的优先级是托管策略，链接指向灰机 Wiki 的游戏机制说明。
+策略见 [strategy.lua](cellar_pilot/strategy.lua)。下表中的优先级是托管策略，链接指向游戏机制说明。
 
 | 遇到的情况 | 托管选择 |
 | --- | --- |
 | 红心与魂心合计不超过一颗 | 优先补血。普通红心和[混合心](https://isaac.huijiwiki.com/wiki/实体/5/10)同时可用时，先补红心，给混合心留出转成魂心的机会。 |
 | 免费被动道具二选一 | 以[品质](https://isaac.huijiwiki.com/wiki/道具)为基础，考虑低血量、移速上限和已有追踪等效果。价值相同选路径较短的。致盲诅咒下跳过道具底座。 |
 | 房间分岔 | 优先可进入的[星象房和宝箱房](https://isaac.huijiwiki.com/wiki/特殊房间)。发现上锁分支且缺钥匙时，血量充足就先探索普通房找钥匙，拿到后折返。低血量时减少绕路。 |
-| 上锁的箱子 | 给房门保留最后一把钥匙。[金钥匙](https://isaac.huijiwiki.com/wiki/钥匙圈)或[回形针](https://isaac.huijiwiki.com/wiki/T19)能免费开箱时可直接开。持有[充钱游戏](https://isaac.huijiwiki.com/wiki/C380)时不主动花硬币开锁。 |
+| [上锁的箱子和石箱子](https://bindingofisaacrebirth.wiki.gg/wiki/Chests) | 金箱子和旧箱子优先用多余钥匙或免费开锁效果。进过宝箱房或到了后期，可以花最后一把钥匙，仍会为水线留钥匙。石箱子需要有多余炸弹和撤离空间。 |
 | 刺箱子、拟态箱子 | 持有[扁锉](https://isaac.huijiwiki.com/wiki/T151)才主动接触。 |
 | [隐藏房](https://isaac.huijiwiki.com/wiki/隐藏房)、超隐、红隐 | 在标准单格房读取楼层相邻房间数据，包括小地图未揭示的信息。有剩余炸弹且能撤离才尝试开墙。到究极隐藏房只隔一个空房时尝试红钥匙或碎裂的钥匙。 |
-| [诅咒房](https://isaac.huijiwiki.com/wiki/诅咒房)、[挑战房](https://isaac.huijiwiki.com/wiki/挑战房) | 优先利用相邻隐藏房绕开刺门或血量限制。普通挑战房尝试补血，头目挑战房只在有即时回血手段且满足血量和伤害条件时尝试一次半心支付。 |
-| 火堆、便便和岩石 | 评估通路与奖励，清障或炸标记石。炸店主前会检查炸弹余量和附近的其他实体。 |
-| [献祭房](https://isaac.huijiwiki.com/wiki/献祭房) | 确认掉血再退开。普通路线最多主动尝试成功 3 次，Mega 最多 7 次。续局首层或本层曾手动进入献祭房时跳过。 |
+| [诅咒房](https://isaac.huijiwiki.com/wiki/诅咒房)、[挑战房](https://isaac.huijiwiki.com/wiki/挑战房) | 优先利用相邻隐藏房进出，搜完就沿免费通道返回，不把已探索的刺房当作通往别处的捷径。普通挑战房尝试补血，头目挑战房只在有即时回血手段且满足血量和伤害条件时尝试一次半心支付。 |
+| 火堆、便便和岩石 | 评估通路与奖励，清障或炸标记石。在有镜子的房间跳过放弹。放弹前先减速并检查退路，放弹后根据炸弹实际位置调整撤离方向。 |
+| [献祭房](https://isaac.huijiwiki.com/wiki/献祭房) | 结合当前献祭次数、减伤和可用回血，通常预留两颗心。争取第 6、7 次奖励，需要钥匙碎片时考虑第 9、11 次，需要资源时考虑第 10 次。不会只为第 8 次的炸弹冒险，也不会主动踩第 12 次。 |
+| [赌博房](https://bindingofisaacrebirth.wiki.gg/wiki/Arcade) | 有一枚硬币即可考虑开门，进门后单独评估各台机器。赶路时跳过。 |
 | [乞丐与献血机](https://isaac.huijiwiki.com/wiki/可互动实体) | 根据余钱、钥匙、炸弹、红心与受伤增益挑选。每个实体每层最多主动尝试一次，付费后撤开。 |
-| 商店、[恶魔房](https://isaac.huijiwiki.com/wiki/恶魔房)、[天使房](https://isaac.huijiwiki.com/wiki/天使房) | 商店优先救命、补钥匙和高价值被动。默认放弃前期首次恶魔房机会争取天使房。Dark 允许在生命有余量时购买高品质红心交易。 |
+| 商店、[恶魔房](https://isaac.huijiwiki.com/wiki/恶魔房)、[天使房](https://isaac.huijiwiki.com/wiki/天使房) | 商店优先救命、补钥匙和高价值被动。Auto 血量充足就会进恶魔房查看，Dark 和 Satan 优先进去。是否交易还要看售价、道具收益和剩余生命。Mega 缺钥匙碎片时保留天使房机会。 |
 
 路径规划会尝试绕开不选的物品，惯性、吸附效果和其他 Mod 仍可能造成误拾。密集弹幕、特殊攻击方式和多阶段首领可能需要手动接管。脚本不负责从菜单开局或死亡后重开。
 
 ## 后台模拟
 
 在仓库根目录运行。需要 Python、[测试依赖](test/requirements.txt)和本机游戏的 `resources/scripts/enums.lua`。Steam 安装路径不同时，将环境变量 `ISAAC_ENUMS` 设为该文件的完整路径。
+
+完整回归和角色矩阵默认读取[固定版本的社区全成就档](https://github.com/Zamiell/isaac-save-installer/blob/3a3f073c443138cca3ae24344176d3d2f0b1b601/saves/Repentance%2B/persistentgamedata.dat)。下载该文件并单独保存为 `~/.cellarpilot/rep-plus-dead-god.dat`，不要放进游戏或 Steam 存档目录。[校验脚本](test/save_fixture.py)检查文件哈希和 641 项解锁。离线测试可用 `PILOT_TEST_SAVE` 指向同名同内容的副本。单独运行 `check_decisions` 等普通场景无需存档。
 
 ```powershell
 python -m pip install -r test/requirements.txt
@@ -91,17 +94,30 @@ python test/play.py simulate '{"scenario":"floor","seed":1,"sample_every":30}'
 
 ### Windows 引擎测试
 
-[实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置。Steam 版游戏可能主动启动客户端，因此驱动仅在 Steam 已运行时允许开局，期间 Steam 可能显示游戏中。它会备份原文件，临时关闭云存档、失焦暂停和声音，使用 1 号档本地副本，结束后恢复并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
+[实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置。仅在 Steam 已运行时允许开局，期间 Steam 可能显示游戏中。
+
+驱动会拒绝覆盖已有本地存档，并要求取消设置 `PILOT_TEST_SAVE`。它先备份原文件，临时关闭云存档、失焦暂停和声音，再把校验过的全成就档复制到临时本地 1 号槽。Steam 存档仅用于前后比对。结束后恢复原文件并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
 
 ```powershell
-python test/windows_lab.py --allow-local-copy --menu-slot1 --seed 166296294 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:TEMP\pilot-run.log"
+python test/windows_lab.py --allow-local-copy --seed 166296294 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:TEMP\pilot-run.log"
 python test/native.py "$env:TEMP\pilot-run.log" --seed 166296294 --csv "$env:TEMP\pilot-routes.csv"
 ```
 
-每次运行需指定新的日志文件。队列有 34 个角色和 11 条路线，每组独立种子。前 34 局每个角色各一局。`--first` 从 0 开始，`--updates` 控制每次渲染额外推进的逻辑帧数。省略 `--menu-slot1` 会跳过选档，仅用于诊断。报告核对角色、难度、种子、存档槽、解锁标记和目标击杀记录。将 `PILOT_ENGINE_LOG` 指向日志可让 MCP 的 `engine_report` 读取进度。
+每次运行需指定新的日志文件。队列有 34 个角色和 11 条路线，每组独立种子。前 34 局每个角色各一局。`--first` 从 0 开始，`--updates` 控制每次渲染额外推进的逻辑帧数。驱动要求选中 1 号槽，在开局前后核对 51 项解锁标记。缺少选档或全成就档验证记录的旧日志只能用于诊断。将 `PILOT_ENGINE_LOG` 指向日志可让 MCP 的 `engine_report` 读取进度。
 
 计胜还需同一房间、楼层和帧的 `final` 记录。驱动检查最终形态死亡或游戏完成事件，头目车轮战检查完成标志。通常要求连续 3 帧清房，超级撒但和祸兽也接受已确认目标后直接进入结局。旧日志缺少终点记录时无法核验胜利。
 
-托管期间，`log.txt` 的 `[PilotTrace]` 记录每帧的托管输入和每 90 帧的位置、生命、房间校验值。将 `PILOT_REFERENCE_LOG` 和 `PILOT_ENGINE_LOG` 分别指向两份日志，调用 MCP 的 `compare_inputs` 并传入相同的数字种子。起始角色、难度、主动道具、路线或启用帧不同时会报告起点不同。校验相符仅说明已记录的输入和采样状态一致。实机报告分列使用请求和游戏使用回调，未记录回调时无法确认消耗品是否生效。
+### 复测实机日志
+
+托管期间，`log.txt` 的 `[PilotTrace]` 记录每帧的托管输入和每 90 帧的位置、生命、房间校验值。请在下一次启动游戏前保留原日志。复测时将 `PILOT_REFERENCE_LOG` 指向原日志，`PILOT_ENGINE_LOG` 指向新的输出路径。两条命令都使用原日志 `RNG Start Seed` 括号内的数字种子。
+
+```powershell
+python test/windows_lab.py --allow-local-copy --reference-log "$env:PILOT_REFERENCE_LOG" --seed 3310541045 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:PILOT_ENGINE_LOG"
+python test/play.py compare_inputs '{"seed":3310541045}'
+```
+
+复测选择该种子的第一段有效托管记录，按原角色、困难或贪婪困难难度和路线开局，在相同逻辑帧启用托管。驱动会核对起始主动道具，随后由当前版本重新决策。反复快速往返两间清空房时，日志会标记 `loop`。复测不计入路线胜场。
+
+比对会报告起点不同、首个输入分歧或轨迹校验值分歧。无法还原开启托管前的手动操作、其他 Mod 的状态或原存档的全部差异。校验相符仅说明已记录的输入和采样状态一致。实机报告分列使用请求和游戏使用回调，未记录回调时无法确认消耗品是否生效。
 
 [目录生成器](test/catalog.py)从本地安装的 [External Item Descriptions](https://steamcommunity.com/sharedfiles/filedetails/?id=836319872) 英文描述提取效果标签。运行 `python test/catalog.py` 核对目录，加 `--write` 重新生成。游玩时无需安装该依赖。

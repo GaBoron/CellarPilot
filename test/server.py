@@ -72,7 +72,7 @@ def benchmark(scenario: Scenario, first_seed: int = 1, runs: int = 8) -> dict[st
 
 @mcp.tool()
 def check_unlocked() -> dict[str, Any]:
-    """Check unlock-dependent Lua inputs against the read-only PILOT_TEST_SAVE fixture."""
+    """Check unlock-dependent Lua inputs against the pinned Dead God fixture."""
     return save_fixture.check(load_game)
 
 
@@ -87,7 +87,7 @@ def run_matrix(seed, first, count, chain):
     jobs = native.matrix(seed)
     if not 0 <= first < first + count <= len(jobs):
         raise ValueError("out of range matrix slice")
-    grants = save_fixture.benefits(save_fixture.read()) if os.environ.get("PILOT_TEST_SAVE") else None
+    grants = save_fixture.benefits(save_fixture.read())
     def run(job):
         player, route, value = job
         row = dict(player=player, route=native.ROUTES[route-2], seed=value)
@@ -143,7 +143,7 @@ def check_supplies() -> dict[str, Any]:
 def inventory_matrix() -> dict[str, Any]:
     """Compare normalized free offers and active-use opportunities across all selectable roles."""
     game = load_game()
-    grants = save_fixture.benefits(save_fixture.read()) if os.environ.get("PILOT_TEST_SAVE") else None
+    grants = save_fixture.benefits(save_fixture.read())
     rows = [dict(player=p, **dict(game.inventoryMatrix(p, grants).items())) for p in native.PLAYERS]
     return {"roles": len(rows), "save_grants": bool(grants),
             "offers": sum(r["offers"] for r in rows), "rows": rows}

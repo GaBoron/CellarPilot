@@ -7,6 +7,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import save_fixture
+
 PLAYERS = [n for n in range(38) if n not in (11, 12, 17, 20)]
 BASE_NAMES = ("以撒", "抹大拉", "该隐", "犹大", "???", "夏娃", "参孙", "阿撒泻勒", "拉撒路",
               "伊甸", "游魂", "莉莉丝", "店主", "亚玻伦", "遗骸", "伯大尼", "雅各和以扫")
@@ -36,15 +38,27 @@ def matrix(seed):
     return first + rest
 
 
-def queue(jobs, updates=6):
+def queue(jobs, updates=6, *, reference=None):
     if not 0 <= updates <= 128:
         raise ValueError("updates must be in 0..128")
+    replay = ""
+    if reference is not None:
+        player, difficulty, item, route, frame = reference["start"]
+        player, difficulty, item, frame = map(int, (player, difficulty, item, frame))
+        if jobs or difficulty != (3 if route == "Greed" else 1) or item < 0 or not 0 < frame < 135000:
+            raise ValueError("Expected a single Hard or Greedier trace with a valid start frame")
+        length = len(reference["masks"])
+        if not 0 < length <= 135000:
+            raise ValueError("Invalid reference length")
+        route_id = 1 if route == "Auto" else ROUTES.index(route) + 2
+        jobs = [(player, route_id, reference["seed"])]
+        replay = f"queue.replay={{frame={frame},item={item},length={length}}}\n"
     entries = []
     for player, route, seed in jobs:
-        if player not in PLAYERS or route not in range(2, 13) or not 0 < seed < 2**31:
+        if player not in PLAYERS or route not in range(1 if replay else 2, 13) or not 0 < seed < 2**32:
             raise ValueError("invalid player, route, or seed")
         entries.append("{%d,%d,%d}" % (player, route, seed))
-    return "local queue={updates=%d,\n%s}\n" % (updates, ",\n".join(entries))
+    return "local queue={updates=%d,\n%s}\n" % (updates, ",\n".join(entries)) + replay
 
 
 DEATH = re.compile(r"Game Over\. Killed by \(([^)]+)\) spawned by \(([^)]+)\) damage flags \((\d+)\)")
@@ -77,6 +91,11 @@ def _event(row, name, values):
         row["slot"] = int(slot)
     elif name == "unselected":
         row["unselected"] = True
+    elif name == "fixture":
+        fixture, count = values
+        if fixture != "dead-god" or int(count) != len(save_fixture.REQUIRED) or "fixture" in row:
+            raise ValueError("invalid fixture")
+        row["fixture"] = fixture
     elif name == "used":
         source, requested, actual, frame = values
         if source not in ("Item", "Pocket", "Card", "Pill") or int(frame)<0:
@@ -159,10 +178,9 @@ def _validate(row):
         problems.append("mismatch")
     if row["result"] not in ("running", "interrupted", "wrong-boss") and problems:
         row["result"] = "mismatch" if any("mismatch" in x for x in problems) else "unverified"
-    # This copy was exported from slot 1 with achievement 29 unlocked.
-    # Neither the bootstrap nor the character's starting item proves this.
     row["aligned"] = (row.get("slot") == 1 and not row.get("unselected") and row.get("unlocked_29") is True
-                      and row.get("invalid") not in ("slot-changed", "invalid-profile"))
+                      and row.get("fixture") == "dead-god"
+                      and row.get("invalid") not in ("slot-changed", "invalid-profile", "invalid-fixture"))
     if not row["aligned"]:
         problems.append("profile")
         if row["result"] == "win":
@@ -245,7 +263,7 @@ RESULT_NAMES = {
 COLUMNS = {
     "player": "计划角色编号", "name": "角色", "route": "目标路线", "seed": "计划种子", "seed_code": "游戏种子",
     "result": "本次结果", "attempts": "尝试次数", "diagnostic": "仅诊断", "issues": "验证标记",
-    "slot": "原始存档槽", "unlocked_29": "成就29已解锁", "aligned": "存档对齐",
+    "slot": "原始存档槽", "fixture": "测试档", "unlocked_29": "成就29已解锁", "aligned": "存档对齐",
     "actual_player": "实际角色编号", "actual_seed": "实际种子", "difficulty": "实际难度",
     "active_item": "初始主动编号", "deepest": "最深层编号", "stage": "最后楼层编号",
     "room": "最后采样房间", "frames": "逻辑帧数", "seconds": "游戏时间（秒）",

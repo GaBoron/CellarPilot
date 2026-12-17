@@ -11,9 +11,12 @@ def read(path, seed):
             if not parts:
                 continue
             if parts[0] == "start":
+                # A later F8 session may already be past the fault.
+                if recording and data["masks"]:
+                    break
                 recording = int(parts[1]) == seed
                 if recording:
-                    data = dict(start=parts[2:], masks=[], digests={})
+                    data = dict(seed=seed, start=parts[2:], masks=[], digests={})
             elif recording and int(parts[0]) == seed:
                 _, tick, digest, masks = parts
                 tick = int(tick)

@@ -24,8 +24,7 @@ async def main():
                       "check_attacks", "check_pickups", "check_catalog", "check_forgotten"]
             assert set(names) == {"simulate", "benchmark", "engine_matrix", "engine_report", "compare_inputs",
                                   "switch_matrix", "route_matrix", "inventory_matrix", "check_unlocked", *checks}
-            if os.environ.get("PILOT_TEST_SAVE"):
-                checks.append("check_unlocked")
+            checks.append("check_unlocked")
             cases = ["pursuit", "crossfire", "pillars", "route", "boss", "maze",
                      "strafe", "volley", "floor", "siege", "gap", "crowd"]
             if len(sys.argv) > 1:

@@ -1,10 +1,19 @@
 -- Appended only in the isolated REPENTOGON test installation, after queue.
 do
-    local function event(line) Isaac.DebugString("[PilotLab] "..line) end
+    local replay=queue.replay
+    local function event(line)
+        -- Reference sessions, even those with a coincidentally matching
+        -- seed, never supply a launch, begin or result to the matrix.
+        if replay and (line:match("^launch ") or line:match("^begin ") or line:match("^result ")) then
+            line="replay "..line
+        end
+        Isaac.DebugString("[PilotLab] "..line)
+    end
     local active=false
     local index,pending,frames=1,false,0
     local restart,checkpoint,checkRoom,proof,cleared,lastRoom,stage,roomTime,clearSince,signature
     local visitedCells,visitedGoals
+    local priorRoom,shuttles,priorHp
     local rawSlot,confirmed,selected=-1,false,false
     local audited={}
     local function profile()
@@ -23,7 +32,16 @@ do
     end
     event("ready "..#queue)
     local function matchesProfile()
-        return selected and rawSlot==1 and Isaac.GetPersistentGameData():Unlocked(29)
+        if not selected or rawSlot~=1 then return false end
+        local data=Isaac.GetPersistentGameData()
+        if not data:Unlocked(29) then return false end
+        for _,flag in ipairs(queue.requiredUnlocks or {}) do
+            if not data:Unlocked(flag) then
+                event("missing unlock "..flag)
+                return false
+            end
+        end
+        return true
     end
     local function start()
         local job=queue[index]
@@ -126,6 +144,7 @@ do
     end
     local function finish(reason)
         if not active then return end
+        if replay then Trace.close() end
         event(table.concat({"result",queue[index][3],reason,frames,checkpoint or "-"}," "))
         active=false
         index=index+1
@@ -168,6 +187,7 @@ do
         event(table.concat({"loadout",id,seed,Isaac.GetPlayer(0):GetActiveItem(0),game.Difficulty,
             tostring(Isaac.GetPersistentGameData():Unlocked(29))}," "))
         if queue.menuSlot1 and not matchesProfile() then return abort("profile after start") end
+        if queue.requiredUnlocks then event("fixture dead-god "..#queue.requiredUnlocks) end
         routeIndex=job[2]==12 and 1 or job[2]
         active,pending,frames=true,false,0
         local difficulty=job[2]==12 and Difficulty.DIFFICULTY_GREEDIER or Difficulty.DIFFICULTY_HARD
@@ -175,7 +195,8 @@ do
             or game:IsGreedMode()~=(job[2]==12) then return finish("mismatch") end
         resetBoss()
         lastRoom,stage,roomTime,clearSince,signature=nil,nil,0,nil,0
-        enabled,autoUse,combatOnly=true,true,false
+        priorRoom,shuttles,priorHp=nil,0,nil
+        enabled,autoUse,combatOnly=not replay,true,false
         reset()
         if type(audit)=="function" and not audited[id] then
             audited[id]=true
@@ -184,6 +205,19 @@ do
             event(result)
         end
     end)
+    if replay then
+        -- Run before the mod's update. No recorded movement is injected.
+        mod:AddPriorityCallback(ModCallbacks.MC_POST_UPDATE,CallbackPriority.EARLY,function()
+            if not active or replay.started then return end
+            local frame=game:GetFrameCount()
+            if frame<replay.frame then return end
+            if frame~=replay.frame or Isaac.GetPlayer(0):GetActiveItem(0)~=replay.item then
+                return abort("reference start mismatch")
+            end
+            replay.started,enabled=true,true
+            event("replay enable "..frame)
+        end)
+    end
     local function target()
         return game:IsGreedMode() and "Greed" or Routes.names[routeIndex]
     end
@@ -233,17 +267,31 @@ do
     end)
     mod:AddCallback(ModCallbacks.MC_POST_UPDATE,function()
         if not active then return end
+        if replay and not replay.started then return end
         frames=frames+1
         if not enabled then return finish("disabled") end
         local p,level,room=Isaac.GetPlayer(0),game:GetLevel(),game:GetRoom()
         local id=level:GetCurrentRoomIndex()
+        local hp=p:GetHearts()+p:GetSoulHearts()
+        if not room:IsClear() or hp~=priorHp or stage~=level:GetStage() then
+            priorRoom,shuttles=nil,0
+        end
+        priorHp=hp
         if lastRoom~=id or stage~=level:GetStage() then
+            -- A room-local idle timer resets on every transition. Catch
+            -- rapid A-B-A trips separately, allowing ordinary backtracking.
+            shuttles=(priorRoom==id and frames-roomTime<=45) and shuttles+1 or 0
+            if shuttles>=8 then
+                event("loop "..stage.." "..lastRoom.." "..id.." "..frames)
+                sample(p,level)
+                return finish("stuck")
+            end
+            priorRoom=lastRoom
             lastRoom,stage,roomTime,clearSince=id,level:GetStage(),frames,nil
             visitedCells,visitedGoals={},{}
         end
         local mask=0
         for i=0,11 do if held[i] then mask=mask | (1<<i) end end
-        local hp=p:GetHearts()+p:GetSoulHearts()
         signature=(signature*31+mask*997+math.floor(p.Position.X*10)*311+
             math.floor(p.Position.Y*10)*173+hp*89+id*11+stage) & 0x7fffffff
         if room:IsClear() then
@@ -262,6 +310,7 @@ do
             end
         else clearSince,cleared=nil,0 end
         if clearSince and frames-clearSince>1050 then return finish("stuck") end
+        if replay and frames>=replay.length then return finish("reference-end") end
         if frames-roomTime>13500 or frames>135000 then return finish("timeout") end
         if frames%90==1 then
             if frames-roomTime>300 and not room:IsClear() then

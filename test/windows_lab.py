@@ -1,9 +1,8 @@
 """Run explicitly authorized REPENTOGON diagnostics on a private Windows desktop.
 
 Requires psutil and pywin32. The desktop isolates display and input, not files.
-Do not open the game or the launcher during a run. No achievement or unlock
-state is manufactured here. A slot-zero bootstrap is not evidence of a clear
-with the same unlocks as the player's selected slot.
+Do not open the game or the launcher during a run. Only a verified temporary
+local Dead God slot may be selected. Steam files are read for comparison only.
 """
 import argparse
 import os
@@ -28,6 +27,8 @@ import win32service
 from win32com.shell import shell, shellcon
 
 import native
+import pilot_trace
+import save_fixture
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / "cellar_pilot"
@@ -50,19 +51,23 @@ def require(condition, reason):
 def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-local-copy", action="store_true", required=True,
-                        help="authorize temporary offline settings and local copies of slot 1")
+                        help="authorize temporary offline settings and the verified local test slot")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--first", type=int, required=True, help="zero-based matrix offset")
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--updates", type=int, required=True, help="extra engine updates per render (0..128)")
     parser.add_argument("--seconds", type=int, required=True, help="wall-clock limit including startup")
     parser.add_argument("--log", type=Path, required=True, help="new engine log outside game and save directories")
+    parser.add_argument("--reference-log", type=Path,
+                        help="reproduce the first recorded session for --seed instead of a matrix entry")
     parser.add_argument("--audit", action="store_true", help="include read-only pickup audit")
-    parser.add_argument("--menu-slot1", action="store_true",
-                        help="select offline slot 1 through REPENTOGON and require its unlock state")
+    # Accepted for older invocations. Selecting the test slot is now mandatory.
+    parser.add_argument("--menu-slot1", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not 0 <= args.first < args.first + args.count <= len(native.matrix(args.seed)):
         parser.error("invalid matrix slice")
+    if args.reference_log and (args.first != 0 or args.count != 1):
+        parser.error("a reference run requires --first 0 --count 1")
     if not 0 <= args.updates <= 128 or args.seconds <= 0:
         parser.error("invalid update count or time limit")
     args.log = args.log.absolute()
@@ -70,10 +75,11 @@ def parse(argv=None):
 
 
 def driver(args):
-    jobs = native.matrix(args.seed)[args.first:args.first + args.count]
-    queue = native.queue(jobs, args.updates).encode()
-    if args.menu_slot1:
-        queue += b"\nqueue.menuSlot1=true"
+    reference = pilot_trace.read(args.reference_log, args.seed) if args.reference_log else None
+    jobs = [] if reference else native.matrix(args.seed)[args.first:args.first + args.count]
+    queue = native.queue(jobs, args.updates, reference=reference).encode()
+    queue += b"\nqueue.menuSlot1=true\nqueue.requiredUnlocks={"
+    queue += ",".join(map(str, save_fixture.REQUIRED)).encode() + b"}"
     audit = b"local audit=nil"
     if args.audit:
         audit = b"local audit=(function()\n" + (HERE / "pickup_audit.lua").read_bytes() + b"\nend)()"
@@ -116,7 +122,7 @@ def preflight(log):
     idle()
     check_client()
     require(LAUNCHER.name.lower() == "repentogonlauncher.exe", "Unexpected launcher")
-    for path in (LAUNCHER, GAME / "isaac-ng.exe", OPTIONS, ENGINE_LOG, MAIN):
+    for path in (LAUNCHER, GAME / "isaac-ng.exe", OPTIONS, ENGINE_LOG, MAIN, save_fixture.DEFAULT):
         check_path(path)
         require(path.is_file(), f"Missing {path}")
     paths = (GAME / "Repentogon/savedatapath.txt").read_text(encoding="utf-8-sig")
@@ -140,7 +146,7 @@ def preflight(log):
             "Invalid Steam source")
     check_path(log)
     require(log.parent.is_dir() and not log.exists() and ":" not in log.name, "Choose a new log file")
-    for root in (GAME, SAVES.parent, LAUNCHER.parent, cloud.parents[3]):
+    for root in (GAME, SAVES.parent, LAUNCHER.parent, cloud.parents[3], save_fixture.DEFAULT.parent):
         require(not log.is_relative_to(root), f"Log would overlap protected directory: {root}")
     return cloud
 
@@ -245,7 +251,7 @@ def monitor(job, output, seconds, previous, desktop, launcher_pid):
             for line in lines:
                 if any(s in line for s in (b"from Steam Cloud", b"to Steam Cloud", b"SteamCloud!")):
                     raise RuntimeError("Cloud access detected")
-                if re.search(rb"\[PilotLab\] (?:bootstrap|menu|profile|audit|begin|loadout|boss|result|abort|finish)", line):
+                if re.search(rb"\[PilotLab\] (?:bootstrap|menu|profile|fixture|replay|loop|audit|begin|loadout|boss|result|abort|finish)", line):
                     print(line.decode("utf-8", "replace").strip(), flush=True)
                 if b"[PilotLab] abort" in line or b"Lua Error" in line or b"Error in mod" in line:
                     raise RuntimeError(line.decode("utf-8", "replace"))
@@ -271,7 +277,7 @@ def stop_job(desktop, job):
     time.sleep(1)
 
 
-def run_private(output, seconds, previous, menu_slot1=False):
+def run_private(output, seconds, previous):
     name = "Pilot" + uuid.uuid4().hex
     with ExitStack() as stack:
         desktop = win32service.CreateDesktop(name, 0, 0x1ff, None)
@@ -286,8 +292,6 @@ def run_private(output, seconds, previous, menu_slot1=False):
         startup.dwFlags = win32con.STARTF_USESHOWWINDOW
         startup.wShowWindow = win32con.SW_HIDE
         command = f'"{LAUNCHER}" --isaac="{GAME}\\isaac-ng.exe"'
-        if not menu_slot1:
-            command += " --set-stage=1"
         proc, thread, launcher_pid, _ = win32process.CreateProcess(
             str(LAUNCHER), command, None, None, False, win32con.CREATE_SUSPENDED, None, str(LAUNCHER.parent), startup)
         stack.callback(proc.Close)
@@ -307,13 +311,15 @@ def main(args):
     mutex = win32event.CreateMutex(None, False, "Local\\CellarPilotLab")
     require(win32api.GetLastError() != 183, "Another lab is active")
     cloud = preflight(args.log)
+    fixture, _ = save_fixture.verified(save_fixture.DEFAULT)
     script = driver(args)
     remote = {f: f.read_bytes() for f in cloud.parent.glob("*.dat")}
     before = {}
     for path in (MAIN, OPTIONS, *tracked()):
         check_path(path)
         before[path] = path.read_bytes()
-    cfg = offline_settings(before[OPTIONS])
+    configs = {file: offline_settings(before[file])
+               for file in (OPTIONS, OFFLINE / "vanilla_options.ini") if file in before}
     archive = args.log.with_name(args.log.name + ".rollback.zip")
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
         for path, data in before.items():
@@ -323,13 +329,15 @@ def main(args):
         idle()
         previous = ENGINE_LOG.stat().st_mtime_ns
         try:
-            OPTIONS.write_bytes(cfg)
-            require(OPTIONS.read_bytes() == cfg, "Could not verify offline mode")
-            for slot in ((1,) if args.menu_slot1 else (1, 3)):
-                with (OFFLINE / f"rgon_persistentgamedata{slot}.dat").open("xb") as copy:
-                    copy.write(remote[cloud])
+            for file, cfg in configs.items():
+                file.write_bytes(cfg)
+                require(file.read_bytes() == cfg, "Could not verify offline mode")
+            slot = OFFLINE / "rgon_persistentgamedata1.dat"
+            with slot.open("xb") as copy:
+                copy.write(fixture)
+            require(slot.read_bytes() == fixture, "Local test slot mismatch")
             MAIN.write_bytes(before[MAIN] + b"\n" + script)
-            run_private(output, args.seconds, previous, args.menu_slot1)
+            run_private(output, args.seconds, previous)
         finally:
             restore(before, archive)
             require(remote == {f: f.read_bytes() for f in cloud.parent.glob("*.dat")},

@@ -33,7 +33,8 @@ def load_game():
 def parallel(run, cases):
     # Preserve queue order. Each task loads a private Lua VM and returns
     # ordinary Python data, never shared Lua tables or callbacks.
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+    cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+    with ThreadPoolExecutor(max_workers=min(24, cpu_count() or 1)) as pool:
         return list(pool.map(run, cases))
 
 

@@ -5,6 +5,7 @@ local Supplies = include("supplies")
 local Valuation = include("valuation")
 local Routes = include("routes")
 local Trinkets=include("trinkets")
+local Sacrifice=include("sacrifice")
 local Pickup, RoomKind = PickupVariant, RoomType
 
 Strategy.rooms = {
@@ -47,15 +48,24 @@ end
 function Strategy.roomTier(door, state, needsKey)
     local kind = door.kind
     if door.branch then return Routes.branch(door,state) end
+    if state.mirror then
+        if kind==RoomKind.ROOM_TREASURE then return -8 end
+        if kind==RoomKind.ROOM_DEFAULT then return 2 end
+        return
+    end
     local role=state.role
     if state.lowGate==door.id then return -12 end
     if state.seekSuper==door.id then return -2 end
     if kind==RoomKind.ROOM_GREED_EXIT and state.greed then return -2 end
     if kind==RoomKind.ROOM_ANGEL then return -6 end
     if kind==RoomKind.ROOM_DEVIL then
-        -- Passing up the first deal keeps the guaranteed angel conversion.
-        if state.route~="Mega" and (state.route=="Dark" or state.stage>=LevelStage.STAGE4_2
-            or state.progress.devilVisited) then return -4 end
+        -- Visiting costs the guaranteed angel conversion, even without a
+        -- purchase. Only reserve the first opportunity, not every floor.
+        if state.route=="Mega" and not state.keyComplete then return end
+        if state.route=="Dark" or state.route=="Satan" then return -7 end
+        if state.progress.devilVisited or state.progress.angelVisited or state.greed
+            or state.stage>=LevelStage.STAGE4_2 or state.progress.passedDevil
+            or (state.route=="Auto" and (role.hp>=5 or role.lost or role.keeper)) then return -4 end
         return
     end
     if kind==RoomKind.ROOM_ULTRASECRET then return -3 end
@@ -76,11 +86,11 @@ function Strategy.roomTier(door, state, needsKey)
             local cost=(role.flying and 1 or 2)*(state.stage>=7 and 2 or 1)
             if state.flat or (not role.fragile and role.hp-cost>=5) then return 3 end
         elseif kind==RoomKind.ROOM_SACRIFICE then
-            if role.canDonate and role.red>=8 and not state.flat then return 3 end
+            if Sacrifice.target(state,door.id) then return 3 end
         elseif kind==RoomKind.ROOM_CHALLENGE then
             if not role.fragile and role.hp>=4 and state.player.Damage>=3.5 then return door.side and -2 or 3 end
         elseif kind==RoomKind.ROOM_ARCADE then
-            if role.canDonate or state.coins>=20 then return 3 end
+            if not door.coinDoor or state.coins>0 then return 3 end
         elseif kind==RoomKind.ROOM_SHOP then
             local urgent=state.critical and state.coins>=5
             local stock=state.coins>=15 or (state.coins>=5 and (state.bombs==0 or state.keys==0))
@@ -155,10 +165,43 @@ function Strategy.buyItem(id,state,cfg)
     return value>=3,value
 end
 
+local function chest(v,s)
+    if v==Pickup.PICKUP_CHEST or v==Pickup.PICKUP_WOODENCHEST or (spikes(v) and s.flat) then
+        return 50,"Chest"
+    end
+    if locks[v] then
+        if s.freeChest then return 50,"Free unlock" end
+        if s.spareKey then return 51,"Spare key" end
+        if not s.autoUse or s.keys~=1 or not s.unlock or s.greed then return end
+        local floor=s.progress.floor
+        local late=s.stage>=LevelStage.STAGE4_1
+            and not s.player:HasTrinket(TrinketType.TRINKET_BLOODY_CROWN)
+            and not s.player:HasTrinket(TrinketType.TRINKET_SILVER_DOLLAR)
+        local water=s.route=="Mother" and not s.alt and s.stage<=LevelStage.STAGE1_2
+        if not water and (late or floor.treasureOpened) then return 51,"Last key" end
+        return
+    end
+    -- Polty and troll bombs can turn a free chest into a health cost.
+    local role=s.role
+    if not s.autoUse or s.racing or s.lowGate or s.mirror then return end
+    if v==Pickup.PICKUP_REDCHEST then
+        if not role.fragile and role.hp>=5 then return 52,"Red chest" end
+    elseif v==Pickup.PICKUP_HAUNTEDCHEST then
+        if s.player:HasInvincibility() or (not role.fragile and role.hp>=6) then
+            return 53,"Haunted chest"
+        end
+    end
+end
+
 function Strategy.pickup(item, state)
     if not state then return end
     local player, v, sub = state.player, item.Variant, item.SubType
     local role=state.role
+    if v==Pickup.PICKUP_COLLECTIBLE then
+        local fixedKnife=state.mirror and state.room==RoomKind.ROOM_TREASURE
+            and sub==CollectibleType.COLLECTIBLE_KNIFE_PIECE_1
+        if not fixedKnife and (state.blind or (item.IsBlind and item:IsBlind())) then return end
+    end
     if item.Price~=0 or item:IsShopItem() then
         if not state.autoUse or state.blind then return end
         if item.Price>0 and item.Price<=state.coins and (state.room==RoomKind.ROOM_SHOP or role.merchant) then
@@ -175,13 +218,11 @@ function Strategy.pickup(item, state)
                 local rank=Trinkets.pick(sub,state)
                 if rank and rank<=24 then return rank,"Buy trinket" end
             end
-        elseif state.room==RoomKind.ROOM_DEVIL and state.route=="Dark" and not role.fragile
-            and not role.full and not role.craft and v==Pickup.PICKUP_COLLECTIBLE
-            and (item.Price==-1 or item.Price==-2) then
+        elseif v==Pickup.PICKUP_COLLECTIBLE and sub>0 and state.room==RoomKind.ROOM_DEVIL then
+            local cost=Valuation.dealCost(state,item.Price)
+            if not cost then return end
             local cfg=Isaac.GetItemConfig():GetCollectible(sub)
-            local cost=-item.Price*2
-            if cfg and cfg.Type~=ItemType.ITEM_ACTIVE and cfg.Quality>=3 and role.maxRed>cost
-                and role.hp-cost>=5 then
+            if cfg and cfg.Type~=ItemType.ITEM_ACTIVE and cfg.Quality>=3 then
                 local buy,value=Strategy.buyItem(sub,state,cfg)
                 if buy then return 18+cost-value,"Deal" end
             end
@@ -191,8 +232,8 @@ function Strategy.pickup(item, state)
     if v==Pickup.PICKUP_COLLECTIBLE then
         local rank,label=Routes.item(sub,state)
         if label=="Skip photo" then return end
-        if rank and not state.blind then return rank,label end
-        if sub<=0 or state.blind or role.full or state.lowGate then return end
+        if rank then return rank,label end
+        if sub<=0 or role.full or state.lowGate then return end
         if role.craft then return 18,"Break down" end
         local cfg=Isaac.GetItemConfig():GetCollectible(sub)
         if not cfg then return end
@@ -234,15 +275,7 @@ function Strategy.pickup(item, state)
     elseif v == Pickup.PICKUP_BIGCHEST or v == Pickup.PICKUP_TROPHY then
         return Strategy.finish, "Finish"
     elseif sub == ChestSubType.CHEST_CLOSED then
-        if v==Pickup.PICKUP_REDCHEST and state.room==RoomKind.ROOM_CURSE and role.hp>=5 then
-            return 52,"Red chest"
-        end
-        if v == Pickup.PICKUP_CHEST or v == Pickup.PICKUP_WOODENCHEST
-            or (spikes(v) and state.flat) then return 50, "Chest" end
-        if locks[v] then
-            if state.freeChest then return 50, "Free unlock" end
-            if state.spareKey then return 51, "Spare key" end
-        end
+        return chest(v,state)
     end
 end
 

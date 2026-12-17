@@ -16,6 +16,8 @@ function Character.read(player)
     local preserve=eve and soul>=4 and red<=(id==T.PLAYER_EVE and 2 or 1)
     local full=id==T.PLAYER_ISAAC_B and player:GetCollectibleCount()>=
         (player:HasCollectible(C.COLLECTIBLE_BIRTHRIGHT) and 12 or 8)
+    local canPay=not fragile and not preserve and id~=T.PLAYER_MAGDALENE_B
+        and not player:HasCollectible(C.COLLECTIBLE_CURSE_OF_THE_TOWER)
     return {
         id=id,red=red,soul=soul,hp=red+soul,maxRed=player:GetMaxHearts(),
         lost=lost,keeper=keeper,fragile=fragile,twins=twins,preserve=preserve,
@@ -25,8 +27,8 @@ function Character.read(player)
         bloodBonus=id==T.PLAYER_SAMSON or player:HasCollectible(C.COLLECTIBLE_BLOODY_LUST)
             or player:HasCollectible(C.COLLECTIBLE_PIGGY_BANK) or player:HasCollectible(C.COLLECTIBLE_HABIT),
         canTrade=not fragile and red+soul>2,
-        canDonate=not fragile and not preserve and red>=5 and id~=T.PLAYER_MAGDALENE_B
-            and not player:HasCollectible(C.COLLECTIBLE_CURSE_OF_THE_TOWER)
+        canDonate=canPay and red>=5,
+        canSacrifice=canPay
     }
 end
 

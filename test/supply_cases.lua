@@ -384,6 +384,58 @@ return function(setup,entity,pickup,step,input,move,room,game)
     p=setup(true,{pedestal})
     p.active,p.charged=C.COLLECTIBLE_D6,true
     start(nil)
+    function room:GetType() return RoomType.ROOM_CURSE end
+    quality=1
+    pedestal.SubType=C.COLLECTIBLE_BLOOD_OATH
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(item)
+    function room:GetType() return RoomType.ROOM_DEVIL end
+    pedestal.Price=PickupPrice.PRICE_ONE_HEART
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(nil)
+    p.health=10
+    function p:GetMaxHearts() return 10 end
+    step()
+    assert(action()==item,"passed an affordable weak deal")
+    function room:GetType() return RoomType.ROOM_TREASURE end
+    pedestal.Price=0
+    pedestal.SubType=C.COLLECTIBLE_KNIFE_PIECE_1
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(nil)
+    pedestal.SubType=C.COLLECTIBLE_BLOOD_OATH
+    function pedestal:IsBlind() return true end
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    start(nil)
+    pedestal.IsBlind=nil
+    -- The Battery can accept additional charge even when the first bar
+    -- is ready. Don't spend the same bar twice or collect before retry.
+    local charge,reserve=6,6
+    p=setup(true,{pedestal})
+    p.active,p.charged=C.COLLECTIBLE_D6,false
+    function p:GetActiveCharge() return charge end
+    function p:GetBatteryCharge() return reserve end
+    function p:HasCollectible(id) return id==C.COLLECTIBLE_BATTERY end
+    function Isaac.GetItemConfig()
+        return {GetCollectible=function(_,id)
+            if id==C.COLLECTIBLE_D6 then return {Type=ItemType.ITEM_ACTIVE,MaxCharges=6,Quality=4} end
+            return {Type=ItemType.ITEM_PASSIVE,Quality=1,HasTags=function() return false end}
+        end}
+    end
+    start(item)
+    reserve=0
+    local repeats=0
+    for _=1,20 do
+        step()
+        if action() then repeats=repeats+1 end
+    end
+    assert(repeats==1,"failed to spend the second bar exactly once")
+    charge=5
+    step()
+    assert(not action())
     p=setup(true)
     p.card=K.CARD_JUSTICE
     step(Keyboard.KEY_F6)

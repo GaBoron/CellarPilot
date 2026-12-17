@@ -7,11 +7,16 @@ return function(route,p,room,game,entity,pickup,enter,step,input,move,distance,s
     local target=game.greed and "Greed" or include("routes").names[route]
     local owned,base={},p.HasCollectible
     function p:HasCollectible(id) return owned[id] or base(self,id) end
-    local stage,kind,alt,doors,cells,items,events,mirror
+    local stage,kind,alt,doors,cells,items,events,mirror,xl
     function room:IsMirrorWorld() return mirror==true end
-    function level:GetStage() return stage end
+    function level:GetStage() return xl and stage==2 and 1 or stage end
+    function level:GetCurses()
+        if not alt or stage~=2 then return 0 end
+        return xl and LevelCurse.CURSE_OF_LABYRINTH or LevelCurse.CURSE_OF_BLIND
+    end
     function level:GetStageType()
         if stage==10 and target~="Dark" then return StageType.STAGETYPE_WOTL end
+        if xl and stage==2 then return StageType.STAGETYPE_REPENTANCE_B end
         return alt and StageType.STAGETYPE_REPENTANCE or 0
     end
     function room:GetType() return kind end
@@ -23,10 +28,10 @@ return function(route,p,room,game,entity,pickup,enter,step,input,move,distance,s
         stage,kind,alt,doors,cells,items,events=n,t,alternate,{},{},{},{}
         enter(index or 84,items,newLevel)
     end
-    local function gate(name,index,t,slot)
+    local function gate(name,index,t,slot,closed)
         local pos=room:GetDoorSlotPosition(slot)
         doors[slot]={TargetRoomIndex=index,TargetRoomType=t,Position=pos,
-            IsOpen=function() return true end}
+            IsOpen=function() return not closed end,IsLocked=function() return closed==true end}
         events[name]=function() return distance(p.Position,pos)<35 end
     end
     local function grid(name,i,variant,plate)
@@ -65,10 +70,92 @@ return function(route,p,room,game,entity,pickup,enter,step,input,move,distance,s
         end
         return "timeout at "..expected.." / "..status()
     end
+    -- Visit the fire and mirror in either order. A closed mirror must be
+    -- remembered before becoming a ghost. The real and mirrored rooms use
+    -- the same grid indices, but their explored doors are independent.
+    local function mirrorTrip(slot)
+        xl=slot==0
+        local T=PlayerType
+        local id=p:GetPlayerType()
+        local ghost=id==T.PLAYER_THELOST or id==T.PLAYER_THELOST_B or id==T.PLAYER_THEFORGOTTEN_B
+        local fireIndex,treasureIndex=85-slot,86-slot*2
+        local function whiteFire()
+            start(2,R.ROOM_DEFAULT,fireIndex,true)
+            local fire=entity(EntityType.ENTITY_FIREPLACE,280,80,12)
+            fire.Variant,fire.HitPoints=4,5
+            items[1]=fire
+            events.fire=function() return distance(p.Position,fire.Position)<18 end
+            gate("toward-mirror",84,R.ROOM_DEFAULT,slot)
+        end
+        local function mirrorRoom()
+            start(2,R.ROOM_DEFAULT,84,true)
+            gate("enter",G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT,slot,true)
+            gate("toward-fire",fireIndex,R.ROOM_DEFAULT,2-slot)
+        end
+        local err
+        if slot==0 then
+            whiteFire()
+            err=drive("toward-mirror")
+            if err then return err end
+        end
+        mirrorRoom()
+        if not ghost then
+            err=drive("toward-fire")
+            if err then return err end
+            whiteFire()
+            err=drive("fire")
+            if err then return err end
+            p.ghost=true
+            events.fire=nil
+            err=drive("toward-mirror")
+            if err then return err end
+            mirrorRoom()
+        end
+        err=drive("enter")
+        if err then return err end
+        mirror=true
+        start(2,R.ROOM_DEFAULT,84,true)
+        gate("mirror",G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT,slot,true)
+        gate("inside",fireIndex,R.ROOM_DEFAULT,2-slot)
+        err=drive("inside")
+        if err then return err end
+        start(2,R.ROOM_DEFAULT,fireIndex,true)
+        gate("return",84,R.ROOM_DEFAULT,slot)
+        gate("treasure",treasureIndex,R.ROOM_TREASURE,2-slot,true)
+        gate("risk",97,R.ROOM_BOSS,3)
+        err=drive("treasure")
+        if err then return err end
+        start(2,R.ROOM_TREASURE,treasureIndex,true)
+        gate("back",fireIndex,R.ROOM_DEFAULT,slot)
+        pedestal("knife",C.COLLECTIBLE_KNIFE_PIECE_1,280)
+        items[1].Position.Y=80
+        err=drive("knife")
+        if err then return err end
+        owned[C.COLLECTIBLE_KNIFE_PIECE_1]=true
+        items[1],events.knife=nil,nil
+        err=drive("back")
+        if err then return err end
+        start(2,R.ROOM_DEFAULT,fireIndex,true)
+        gate("return",84,R.ROOM_DEFAULT,slot)
+        gate("risk",97,R.ROOM_BOSS,3)
+        err=drive("return")
+        if err then return err end
+        start(2,R.ROOM_DEFAULT,84,true)
+        gate("mirror",G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT,slot,true)
+        gate("inside",fireIndex,R.ROOM_DEFAULT,2-slot)
+        err=drive("mirror")
+        if err then return err end
+        mirror,p.ghost=false,false
+        mirrorRoom()
+        if ghost and slot==2 then return drive("toward-fire") end
+        gate("outside",97,R.ROOM_DEFAULT,3)
+        return drive("outside")
+    end
     if not game.greed then for _=2,route do step(K.KEY_F9) end end
     local function chain()
         local err
         local slot=math.random(0,1)*2
+        if target=="Auto" then return mirrorTrip(slot) end
         if game.greed then
             start(1,R.ROOM_DEFAULT)
             grid("wave",math.random(2)==1 and 63 or 71,2,true)
@@ -93,18 +180,8 @@ return function(route,p,room,game,entity,pickup,enter,step,input,move,distance,s
             grid("down",37,0)
             err=drive("down")
             if err then return err end
-            -- Resume after entering the mirror treasure room.
-            mirror=true
-            start(2,R.ROOM_TREASURE,83,true)
-            pedestal("knife",C.COLLECTIBLE_KNIFE_PIECE_1,160)
-            err=drive("knife")
+            err=mirrorTrip(slot)
             if err then return err end
-            owned[C.COLLECTIBLE_KNIFE_PIECE_1]=true
-            start(2,R.ROOM_DEFAULT,84,true)
-            gate("mirror",G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT,slot)
-            err=drive("mirror")
-            if err then return err end
-            mirror=false
             start(2,R.ROOM_BOSS,85,true)
             grid("down",97,0)
             gate("mines",G.ROOM_SECRET_EXIT_IDX,R.ROOM_SECRET_EXIT,2-slot)

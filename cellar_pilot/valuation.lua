@@ -121,6 +121,33 @@ function Valuation.value(id,s,cfg)
     return (cfg.Quality or 0)+points
 end
 
+-- Prices use full hearts. The live role tracks half hearts. Always budget
+-- the posted price even if some of the red containers are empty.
+local price=PickupPrice
+local trades={
+    [price.PRICE_ONE_HEART]={2,0},
+    [price.PRICE_TWO_HEARTS]={4,0},
+    [price.PRICE_THREE_SOULHEARTS]={0,6},
+    [price.PRICE_ONE_HEART_AND_TWO_SOULHEARTS]={2,4},
+    [price.PRICE_ONE_SOUL_HEART]={0,2},
+    [price.PRICE_TWO_SOUL_HEARTS]={0,4},
+    [price.PRICE_ONE_HEART_AND_ONE_SOUL_HEART]={2,2}
+}
+
+function Valuation.dealCost(s,cost)
+    if s.room~=RoomType.ROOM_DEVIL or s.lowGate or s.greed then return end
+    if s.route~="Auto" and s.route~="Dark" and s.route~="Satan" then return end
+    local r=s.role
+    if r.full or r.craft or r.twins then return end
+    if cost==price.PRICE_FREE then return 0 end
+    local trade=trades[cost]
+    if not trade or r.fragile or r.preserve then return end
+    local red,soul=trade[1],trade[2]
+    if (red>0 and r.maxRed<=red) or r.soul<soul then return end
+    local reserve=s.route=="Auto" and 6 or 5
+    if r.hp-red-soul>=reserve then return red+soul end
+end
+
 function Valuation.equip(id,s,cfg)
     if not s.autoUse or s.lowGate or not usable(id,s) then return end
     local p=s.player

@@ -91,8 +91,9 @@ local function geometry(room,level,floor)
 end
 
 local function grid(room, flying,state,goals,g)
+    local sacrifice=room:GetType()==RoomKind.ROOM_SACRIFICE
     local map = {x=g.x,y=g.y,width=g.width,cells={},solid={},exits={},plates={},
-        walls={},blocks={},bystanders={},spikes={},blasts={},tnt={}}
+        walls={},blocks={},bystanders={},spikes={},blasts={},bombs={},tnt={}}
     for i=0,g.size-1 do
         local pos = g[i]
         local collision = room:GetGridCollision(i)
@@ -107,7 +108,7 @@ local function grid(room, flying,state,goals,g)
         end
         local mushroom=kind==Grid.GRID_ROCK_ALT and entity.State~=2
         map.solid[i] = collision >= Collision.COLLISION_OBJECT or mushroom
-        if not wall and kind ~= Grid.GRID_DOOR and pos.inside
+        if not wall and kind ~= Grid.GRID_DOOR and pos.inside and not (spikes and sacrifice)
             and (flying or (collision == Collision.COLLISION_NONE and not spikes and not mushroom)) then
             map.cells[i] = pos
             if kind == Grid.GRID_TRAPDOOR then
@@ -117,7 +118,7 @@ local function grid(room, flying,state,goals,g)
         if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 and entity.State==0 then
             map.plates[i]=map.cells[i]
         elseif kind and state then
-            Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant(),entity.State)
+            Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant(),entity.State,entity.VarData)
             Obstacles.grid(map,i,pos,kind,entity:GetVariant(),collision)
         end
     end
@@ -132,6 +133,10 @@ local function doors(room, level, state)
             local kind, id = door.TargetRoomType, door.TargetRoomIndex
             local branch=Routes.special(id,kind)
             local label = branch or Strategy.rooms[kind]
+            local coinDoor=kind==RoomKind.ROOM_ARCADE and not door:IsOpen()
+            if kind==RoomKind.ROOM_DEVIL and door:IsOpen() and state.room==RoomKind.ROOM_BOSS then
+                state.progress.floor.devilOffered=true
+            end
             local locked = (kind == RoomKind.ROOM_TREASURE or kind == RoomKind.ROOM_PLANETARIUM)
                 and not door:IsOpen() and door:IsLocked()
             if kind==RoomKind.ROOM_SHOP or kind==RoomKind.ROOM_LIBRARY or kind==RoomKind.ROOM_CHEST
@@ -139,10 +144,16 @@ local function doors(room, level, state)
                 locked=not door:IsOpen() and door:IsLocked()
             end
             local photo=branch=="Alt" and state.route=="Beast" and state.photo and state.stage==6
-            local mirror=branch=="Mirror" and (state.lost or state.mirror)
+            local mirror=branch=="Mirror" and state.crossMirror
+            -- The mirrored treasure room costs no key, including when its
+            -- normal counterpart was skipped. Do not unlock other doors.
+            if state.mirror and kind==RoomKind.ROOM_TREASURE and locked then
+                mirror,locked=true,false
+            end
             local toll=branch=="Alt" and state.gate=="mausoleum" and state.autoUse
                 and state.fragment2 and not state.role.fragile and state.role.hp>=10
-            if label and id~=GridRooms.NO_ROOM_IDX and (door:IsOpen() or locked or photo or mirror or toll) then
+            if label and id~=GridRooms.NO_ROOM_IDX and (door:IsOpen() or locked or photo or mirror or toll
+                or (coinDoor and state.autoUse and state.coins>0)) then
                 local desc = id>=0 and level:GetRoomByIdx(id)
                 if desc and desc.SafeGridIndex >= 0 then id = desc.SafeGridIndex end
                 local red=desc and ((desc.Flags or 0) & RoomDescriptor.FLAG_RED_ROOM)~=0
@@ -151,7 +162,7 @@ local function doors(room, level, state)
                 local dx = d == 0 and -1 or d == 2 and 1 or 0
                 local dy = d == 1 and -1 or d == 3 and 1 or 0
                 result[#result+1] = {
-                    id=id, key="door"..slot, kind=kind, label=label,branch=branch,red=red,
+                    id=id, key="door"..slot, kind=kind, label=label,branch=branch,red=red,coinDoor=coinDoor,
                     side=state.room==RoomKind.ROOM_SECRET,from=state.index,
                     x=pos.X-40*dx, y=pos.Y-40*dy, dx=dx, dy=dy, locked=locked
                 }
@@ -195,6 +206,7 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         Routes.plan(state,level,room,route,progress)
         Gates.scan(state,level,room,entities)
         if state.room==RoomKind.ROOM_DEVIL then progress.devilVisited=true end
+        if state.room==RoomKind.ROOM_ANGEL then progress.angelVisited=true end
         if state.room==RoomKind.ROOM_BOSS then progress.floor.bossCleared=true end
     end
     local map = grid(room,flying,state,goals,geometry(room,level,progress.floor))
@@ -208,6 +220,10 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             p.familiar=true
         elseif kind == Entity.ENTITY_PICKUP then
             local item = e:ToPickup()
+            if state and variant==PickupVariant.PICKUP_BOMBCHEST and item.SubType==ChestSubType.CHEST_CLOSED
+                and item.Price==0 and not item:IsShopItem() and (item.OptionsPickupIndex or 0)==0 then
+                Obstacles.entity(map,item,"stoneChest")
+            end
             if state and variant==PickupVariant.PICKUP_COLLECTIBLE and item.SubType>0 then
                 state.pedestals[#state.pedestals+1]=item
             elseif state then
@@ -266,14 +282,17 @@ function World.scan(room, level, player, autoUse, p, route, progress)
             b.buffer, b.weight = 10, 1.2
             if kind == Entity.ENTITY_BOMB then
                 b.size, b.buffer, b.weight = 78, 20, 0.3
+                b.id=e.InitSeed or GetPtrHash(e)
+                map.bombs[#map.bombs+1]=b
                 if (b.x-p.x)^2+(b.y-p.y)^2<140^2 then map.nearBomb=true end
             end
             threats[#threats+1] = b
-        elseif kind==Entity.ENTITY_FIREPLACE and variant==4 and state and state.autoUse
-            and route=="Mother" and not state.lost and not state.fragment1 and not state.role.twins then
+        elseif kind==Entity.ENTITY_FIREPLACE and variant==4 and state and Routes.touchWhiteFire(state) then
             local goal=point(e.Position)
             goal.rank,goal.key,goal.label,goal.collect=48,"whiteFire","White fire",true
             goals[#goals+1]=goal
+        elseif kind==Entity.ENTITY_FIREPLACE and variant==4 and state and (state.lost or state.crossMirror) then
+            -- Leaving the white fire as a ghost is safe.
         elseif kind == Entity.ENTITY_FIREPLACE or (kind == Entity.ENTITY_EFFECT and not flying
             and variant >= EffectVariant.CREEP_RED and variant <= EffectVariant.CREEP_BLACK) then
             local b = body(e)

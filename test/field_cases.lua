@@ -73,6 +73,50 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
             end
         end)
     end
+    -- 3L84 QCHR, Depths I. The observed sequence was default -> secret
+    -- -> challenge -> secret -> curse -> secret -> curse every 8-9 frames.
+    -- Include an unvisited room on the far side of the paid exit.
+    start()
+    p.bombs=0
+    layout[84]={Type=R.ROOM_DEFAULT}
+    gate(2,85,R.ROOM_SECRET,true)
+    expect("Secret",K.KEY_F8)
+    local function secret()
+        kind,doors=R.ROOM_SECRET,{}
+        gate(0,86,R.ROOM_CURSE,true)
+        gate(1,72,R.ROOM_CHALLENGE,true)
+        gate(3,84,R.ROOM_DEFAULT,true)
+        travel(85,280,160)
+    end
+    secret()
+    doors[0]=nil
+    expect("Challenge")
+    kind,doors=R.ROOM_CHALLENGE,{}
+    gate(3,85,R.ROOM_SECRET,true)
+    travel(72,280,260)
+    expect("Secret")
+    secret()
+    expect("Curse")
+    kind,doors=R.ROOM_CURSE,{}
+    gate(0,87,R.ROOM_DEFAULT,true)
+    gate(2,85,R.ROOM_SECRET,true)
+    travel(86,520,160)
+    expect("Secret")
+    secret()
+    p.Position.X=40
+    run(190,function(_,x,y)
+        assert(x>32 and y>32,"re-entered a completed side trip")
+        return y>284
+    end,true)
+    start()
+    gate(2,85,R.ROOM_ARCADE,false)
+    expect("Manual travel",K.KEY_F8)
+    p.coins=1
+    expect("Arcade")
+    run(180,function(_,x)
+        assert(input(A.ACTION_BOMB)~=1)
+        return x>524
+    end,true)
     start()
     kind=R.ROOM_CURSE
     layout[85]={Type=R.ROOM_SECRET}
@@ -115,6 +159,39 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
             return items[1] and (x-280)^2+(y-160)^2<19^2
         end)
     end
+    -- Exercise the live bomb's repulsion as well as the delay. In the
+    -- original input trace the player stopped steering six ticks after use.
+    local function blastTrial(column,row,dx,dy,stoneChest)
+        start()
+        local x,y=column*40,row*40
+        local i=row*15+column
+        if stoneChest then
+            items[1]=pickup(V.PICKUP_BOMBCHEST,x,y,521)
+        else
+            tile(i,G.GRID_ROCKT)
+        end
+        p.Position.X,p.Position.Y=x+dx*40,y+dy*40
+        p.Velocity.X,p.Velocity.Y=-dx*2,-dy*2
+        if dy==1 and column==7 then p.Velocity.X,p.Velocity.Y=3.5,1.45 end
+        local bomb,deadline
+        run(135,function(frame,px,py)
+            if input(A.ACTION_BOMB)==1 then
+                assert(not bomb,"second bomb while escaping")
+                bomb=entity(EntityType.ENTITY_BOMB,px,py,10)
+                items[#items+1]=bomb
+                deadline=frame+42
+            end
+            if frame==deadline then
+                local d=math.sqrt((px-bomb.Position.X)^2+(py-bomb.Position.Y)^2)
+                assert(d>=110,"blast at "..column..","..row.." gap "..d)
+                return true
+            end
+        end)
+    end
+    for _,c in ipairs({{7,4,-1,0},{7,4,0,1},{2,1,-1,0},{1,6,0,1},{13,2,0,-1},{12,7,1,0}}) do
+        blastTrial(table.unpack(c))
+    end
+    blastTrial(7,4,-1,0,true)
     for _,fire in ipairs({false,true}) do
         start()
         if fire then

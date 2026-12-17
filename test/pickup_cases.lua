@@ -82,6 +82,68 @@ return function(setup,pickup,step,move,room,status)
     step()
     assert(status():find("Buy item"))
 
+    -- An unwanted active and a neutral mid-tier item can both be rerolled
+    -- even if they share a choice, but never sacrifice the good option.
+    kind=RoomType.ROOM_TREASURE
+    config(C.COLLECTIBLE_BELT,2)
+    config(C.COLLECTIBLE_HOURGLASS,2,true)
+    local pair={offer(C.COLLECTIBLE_BELT,240),offer(C.COLLECTIBLE_HOURGLASS,400)}
+    for _,choice in ipairs(pair) do choice.OptionsPickupIndex=3 end
+    p=setup(pair)
+    p.active,p.charged=C.COLLECTIBLE_D6,true
+    begin("Use")
+    p=setup(pair)
+    p.active,p.charged,p.MoveSpeed=C.COLLECTIBLE_D6,true,0.75
+    begin("Passive")
+    local high=offer(C.COLLECTIBLE_SPOON_BENDER)
+    kind=RoomType.ROOM_DEVIL
+    high.Price=PickupPrice.PRICE_TWO_HEARTS
+    p=setup({high})
+    p.health=10
+    function p:GetMaxHearts() return 10 end
+    begin("Deal")
+    function high:IsBlind() return true end
+    step()
+    assert(status():find("Manual travel"),"paid for a hidden deal")
+    high.IsBlind=nil
+    p.health=6
+    step()
+    assert(status():find("Manual travel"),"unsafe early devil trade")
+    high.Price=PickupPrice.PRICE_THREE_SOULHEARTS
+    p=setup({high})
+    function p:GetSoulHearts() return 6 end
+    begin("Deal")
+    for _=1,3 do step(Keyboard.KEY_F9) end
+    assert(not status():find("Deal"),"Mega route spent health")
+    for _=1,8 do step(Keyboard.KEY_F9) end
+
+    -- A single key normally belongs to the next treasure door. Late in
+    -- a normal run, a closed chest can be the best use of that key.
+    local old=pickup(V.PICKUP_OLDCHEST,240,160,88)
+    local level=Game():GetLevel()
+    local getStage=level.GetStage
+    kind=RoomType.ROOM_DEFAULT
+    p=setup({old})
+    function p:GetNumKeys() return 1 end
+    begin("Manual travel")
+    function level:GetStage() return LevelStage.STAGE4_2 end
+    step()
+    assert(status():find("Last key"))
+    old.SubType=ChestSubType.CHEST_OPENED
+    step()
+    assert(status():find("Manual travel"),"pursued an opened chest")
+    level.GetStage=getStage
+    local haunted=pickup(V.PICKUP_HAUNTEDCHEST,240,160,89)
+    p=setup({haunted})
+    p.health=1
+    begin("Manual travel")
+    p.health=8
+    step()
+    assert(status():find("Haunted chest"))
+    haunted.Variant=V.PICKUP_REDCHEST
+    step()
+    assert(status():find("Red chest"))
+
     kind=RoomType.ROOM_DEFAULT
     p=setup({offer(T.TRINKET_CURVED_HORN,nil,true)})
     p.trinket=T.TRINKET_TICK
@@ -98,5 +160,6 @@ return function(setup,pickup,step,move,room,status)
     p.trinket=T.TRINKET_CANCER
     for i=1,5 do step(Keyboard.KEY_F9) end
     begin("Upgrade trinket")
-    return {synergy="pass",replacement="pass",purchase="pass",trinketGuard="pass",reroll="pass"}
+    return {synergy="pass",replacement="pass",purchase="pass",deals="pass",chests="pass",
+        trinketGuard="pass",reroll="pass"}
 end

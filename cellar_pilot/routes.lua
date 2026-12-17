@@ -7,13 +7,54 @@ Routes.names={"Auto","Chest","Dark","Mega","Rush","Hush","Void","Mother","Beast"
 local special = {
     [G.ROOM_BOSSRUSH_IDX]="Rush", [G.ROOM_MEGA_SATAN_IDX]="Mega",
     [G.ROOM_BLUE_WOOM_IDX]="Hush", [G.ROOM_THE_VOID_IDX]="Void",
-    [G.ROOM_SECRET_EXIT_IDX]="Alt", [G.ROOM_MIRROR_IDX]="Mirror",
+    [G.ROOM_SECRET_EXIT_IDX]="Alt",
     [G.ROOM_MINESHAFT_IDX]="Mines"
 }
 
 function Routes.current(level)
     local raw=level:GetCurrentRoomIndex()
     return raw<0 and raw or level:GetCurrentRoomDesc().SafeGridIndex
+end
+
+-- Clear the path between both rooms before giving up normal health. A
+-- ghost can then return to the mirror without fighting another room first.
+local function planMirror(s,room)
+    local floor=s.progress.floor
+    if not floor then return end
+    for slot=0,7 do
+        local door=room:GetDoor(slot)
+        if door and door.TargetRoomIndex==G.ROOM_MIRROR_IDX then
+            s.hasMirrorDoor=true
+            floor.mirrorIndex=s.index
+            break
+        end
+    end
+    if floor.mirrorIndex==s.index and not s.hasMirrorDoor then floor.mirrorIndex=nil end
+    local quest=s.route=="Mother" or s.route=="Auto"
+    if s.mirror then
+        if s.fragment1 or not quest then
+            s.crossMirror=true
+            s.mirrorRoom=floor.mirrorIndex
+        end
+        return
+    end
+    if not quest or s.fragment1 or not s.autoUse then return end
+    s.findMirror=true
+    -- The soul carries Tainted Forgotten through the glass directly.
+    local id=s.role.id
+    s.crossMirror=s.lost or id==PlayerType.PLAYER_THEFORGOTTEN_B or id==PlayerType.PLAYER_THESOUL_B
+    if s.crossMirror then
+        s.mirrorRoom=floor.mirrorIndex
+    elseif floor.mirrorIndex then
+        s.fireRoom=floor.whiteFireIndex
+    end
+end
+
+function Routes.touchWhiteFire(s)
+    if not s.findMirror or s.crossMirror then return false end
+    local floor=s.progress.floor
+    floor.whiteFireIndex=s.index
+    return floor.mirrorIndex~=nil
 end
 
 function Routes.plan(state,level,room,route,progress)
@@ -52,6 +93,9 @@ function Routes.plan(state,level,room,route,progress)
         and not player:HasCollectible(C.COLLECTIBLE_POLAROID))
     state.fragment1=player:HasCollectible(C.COLLECTIBLE_KNIFE_PIECE_1)
     state.fragment2=player:HasCollectible(C.COLLECTIBLE_KNIFE_PIECE_2)
+    if state.mirror or (state.alt and last==S.STAGE1_2 and not state.greed and not state.ascent) then
+        planMirror(state,room)
+    end
     state.keyComplete=player:HasCollectible(C.COLLECTIBLE_KEY_PIECE_1)
         and player:HasCollectible(C.COLLECTIBLE_KEY_PIECE_2)
     state.reserveBombs=route=="Mother" and 2 or (route=="Mega" and not state.keyComplete and 1 or 0)
@@ -68,6 +112,7 @@ function Routes.plan(state,level,room,route,progress)
 end
 
 function Routes.special(id,kind)
+    if id==G.ROOM_MIRROR_IDX then return "Mirror" end
     if kind==R.ROOM_BOSSRUSH then return "Rush" end
     if kind==R.ROOM_SECRET_EXIT then return "Alt" end
     return special[id]
@@ -75,6 +120,7 @@ end
 
 function Routes.branch(door,state)
     local branch,route=door.branch,state.route
+    if branch=="Mirror" and state.crossMirror then return -10 end
     if branch==route or (branch=="Hush" and route=="Void") then return -10 end
     if route=="Auto" and branch=="Alt" and state.stage==S.STAGE1_2 and not state.alt
         and state.autoUse and not state.role.fragile and state.role.hp>=7
@@ -86,13 +132,12 @@ function Routes.branch(door,state)
         if branch=="Alt" and (state.gate=="water" or (state.gate=="mines" and state.fragment1)
             or (state.gate=="mausoleum" and state.fragment2)
             or (state.gate=="flesh" and not state.progress.floor.heart)) then return -8 end
-        if branch=="Mirror" and ((state.mirror and state.fragment1)
-            or (not state.mirror and not state.fragment1 and state.lost)) then return -8 end
         if branch=="Mines" and state.fragment1 and not state.fragment2 then return -8 end
     end
 end
 
 function Routes.item(id,state)
+    if state.mirror and id==C.COLLECTIBLE_KNIFE_PIECE_1 then return -3,"Knife piece" end
     if id==C.COLLECTIBLE_POLAROID or id==C.COLLECTIBLE_NEGATIVE then
         if state.route=="Isaac" or state.route=="Satan" then return nil,"Skip photo" end
         local preferred=state.dark and C.COLLECTIBLE_NEGATIVE or C.COLLECTIBLE_POLAROID

@@ -140,7 +140,9 @@ function Obstacles.plan(s,map,seen,goals,doors,p)
             end
         else
             local label,reserve,priority
-            if b.kind=="tinted" or b.kind=="super" then
+            if b.kind=="stoneChest" and freeTime then
+                label,reserve,priority="Stone chest",spare,55
+            elseif b.kind=="tinted" or b.kind=="super" then
                 local twice=b.kind=="super"
                 local second=twice and floor.tried[s.index.."/"..key]
                 if second then key=key.."b" end

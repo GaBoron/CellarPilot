@@ -74,11 +74,7 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
     available.busy=best and best.collect
     local route,tier,detour = Nav.chooseDoor(rooms,id,available,state)
     if route and (tier<0 or detour) and (not best or not best.collect) then return route end
-    if not best and not route and state.room~=RoomType.ROOM_DEFAULT and state.room~=RoomType.ROOM_BOSS then
-        for _,door in ipairs(available) do
-            if rooms[door.id] and not door.locked then return door end
-        end
-    end
+    if not best and not route then return Nav.returnDoor(rooms,available,state) end
     return best or route
 end
 
@@ -315,6 +311,7 @@ end)
 mod:AddCallback(ModCallbacks.MC_POST_GAME_END, stop)
 mod:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, stop)
 mod:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, function()
+    if progress.floor and progress.floor.devilOffered then progress.passedDevil=true end
     progress.floor=Opportunities.floor(false)
     reset()
 end)

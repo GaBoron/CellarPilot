@@ -45,7 +45,8 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     for _,target in ipairs({R.ROOM_SECRET,R.ROOM_SUPERSECRET}) do
         p=start()
         layout[85]=target
-        assert(pulse(A.ACTION_BOMB,170)==1,"wall spent more or less than one bomb")
+        -- Brake before placement, then wait for the retreat to finish.
+        assert(pulse(A.ACTION_BOMB,205)==1,"wall spent more or less than one bomb")
         assert(p.Position.X<400,"stayed next to the wall")
         gate(2,85,target)
         expect(target==R.ROOM_SECRET and "Secret" or "Super secret")
@@ -100,22 +101,68 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     expect("Manual travel")
     p.keys=3
     expect("Key master")
-    local function sacrifice(continued)
-        p=start({},continued)
-        p.health,kind=16,R.ROOM_SACRIFICE
+    local function sacrifice(hp,options)
+        local o=options or {}
+        local items={}
+        p=start(items,o.continued)
+        p.health,kind,p.owned=hp,R.ROOM_SACRIFICE,o.item
+        p.character,p.shield=o.character,o.shield
+        p.MoveSpeed=o.speed or 1
+        function p:GetMaxHearts() return hp end
+        if o.soul then
+            function p:GetHearts() return 0 end
+            function p:GetMaxHearts() return 0 end
+            function p:GetSoulHearts() return self.health end
+        end
+        if o.heal then items[1]=pickup(V.PICKUP_HEART,120,160,911) end
         grid(67,GridEntityType.GRID_SPIKES)
-        local hits,last=0,-100
-        for i=1,330 do
+        local spike=cells[67]
+        spike.VarData=o.spent
+        local hits,last,away=0,-100,true
+        for i=1,1150 do
             step(i==1 and K.KEY_F8 or nil)
             move()
-            if (p.Position.X-280)^2+(p.Position.Y-160)^2<18^2 and i-last>28 then
-                p.health,hits,last=p.health-2,hits+1,i
+            local x,y=p.Position.X,p.Position.Y
+            if items[1] and p.health<hp and (x-120)^2+(y-160)^2<18^2 then
+                items[1]=nil
+                p.health=math.min(hp,p.health+2)
             end
+            local distance=(x-280)^2+(y-160)^2
+            if hits==8 and i-last==48 then assert(distance>120^2,"stayed near eighth payout bombs") end
+            if distance>45^2 then away=true end
+            if distance<18^2 and i-last>28 then
+                assert(away,"stayed on the sacrifice spike")
+                assert(not o.shield,"approached spike with invincibility")
+                away=false
+                hits,last=hits+1,i
+                if not o.rejected then
+                    p.health=p.health-(o.item==C.COLLECTIBLE_WAFER and 1 or 2)
+                    p.safeUntil=i+42
+                    if spike.VarData then spike.VarData=spike.VarData+1 end
+                end
+            end
+            if i-last>180 and (hits>0 or i>120) then break end
         end
+        assert(p.health>=4,"spent the survival reserve")
         return hits
     end
-    assert(sacrifice(false)==3,"sacrifice did not back off between payments or respect cap")
-    assert(sacrifice(true)==0,"unknown previous sacrifice count")
+    assert(sacrifice(16)==6,"missed sixth payout")
+    assert(sacrifice(16,{soul=true,character=PlayerType.PLAYER_BLUEBABY})==6,"ignored soul heart budget")
+    assert(sacrifice(14,{soul=true,heal=true})==0,"counted unusable red heart")
+    assert(sacrifice(14,{heal=true})==6,"ignored reachable spare heart")
+    assert(sacrifice(14)==0,"spent HP without a reachable payout")
+    assert(sacrifice(18)==7,"missed angel item or soul heart")
+    assert(sacrifice(20)==7,"stopped on the troll bombs")
+    assert(sacrifice(22,{speed=0.75})==7,"slow character risked the eighth hit")
+    assert(sacrifice(22)==9,"missed first angel")
+    assert(sacrifice(24)==10,"missed resource payout")
+    assert(sacrifice(16,{item=C.COLLECTIBLE_WAFER,spent=0})==11,"missed second angel")
+    assert(sacrifice(16,{continued=true})==0,"unknown previous sacrifice count")
+    assert(sacrifice(16,{continued=true,spent=10})==1,"ignored native count after continue")
+    assert(sacrifice(16,{rejected=true})==1,"failed sacrifice retried")
+    assert(sacrifice(16,{shield=true})==0)
+    assert(sacrifice(16,{character=PlayerType.PLAYER_THELOST})==0)
+    assert(sacrifice(16,{spent=11})==0,"entered the dark room by accident")
     p=start()
     gate(2,85,R.ROOM_CURSE)
     expect("Manual travel",K.KEY_F8)
@@ -127,7 +174,10 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     expect("Manual travel")
     p=start()
     gate(2,G.ROOM_DEVIL_IDX,R.ROOM_DEVIL)
+    p.health=3
     expect("Manual travel",K.KEY_F8)
+    p.health=6
+    expect("Devil")
     gate(2,G.ROOM_DEVIL_IDX,R.ROOM_ANGEL)
     expect("Angel")
 
@@ -223,6 +273,8 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     gate(0,G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT)
     expect("White fire",K.KEY_F8)
     p.ghost=true
+    layout[85]=R.ROOM_SECRET
+    p.bombs=4
     expect("Mirror")
     p=start()
     stage,alt,p.owned=4,true,C.COLLECTIBLE_KNIFE_PIECE_1

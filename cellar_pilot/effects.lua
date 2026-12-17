@@ -204,7 +204,7 @@ function Effects.score(effect,ctx,reusable)
     if effect.upgrade and (effect.upgrade~="speed" or ctx.speed<2)
         and (effect.upgrade~="shot speed" or ctx.shotSpeed<1.6) then add(30,effect.upgrade) end
     if ctx.clear then
-        if effect.reroll and ctx.reroll then add(70,"reroll") end
+        if effect.reroll and ctx.reroll and (reusable or not ctx.renewableOnly) then add(70,"reroll") end
         if effect.supplies or (effect.dropSoul and ctx.canSoul)
             or (effect.dropRed and ctx.missing>0 and not ctx.freeHeal) then add(25,"supplies") end
         if not ctx.collect and ctx.multiply[effect.multiply] then add(25,"multiply") end

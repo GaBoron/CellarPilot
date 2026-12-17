@@ -122,9 +122,33 @@ local function canRecycle(s)
     return count>=3
 end
 
--- One good or protected pedestal vetoes a room-wide reroll.
+-- Evaluate the whole room, including the item that would disappear if
+-- another pedestal in a choice group were taken. Never trade a quest
+-- piece or an unknown offer for a chance at improving its neighbor.
+local protected={
+    [C.COLLECTIBLE_KNIFE_PIECE_1]=true,[C.COLLECTIBLE_KNIFE_PIECE_2]=true,
+    [C.COLLECTIBLE_KEY_PIECE_1]=true,[C.COLLECTIBLE_KEY_PIECE_2]=true,
+    [C.COLLECTIBLE_POLAROID]=true,[C.COLLECTIBLE_NEGATIVE]=true,
+    [C.COLLECTIBLE_DADS_NOTE]=true
+}
+
+local function rollValue(item,state)
+    local id=item.SubType
+    if protected[id] or (item.IsBlind and item:IsBlind()) then return end
+    local cfg=Isaac.GetItemConfig():GetCollectible(id)
+    if not cfg or not cfg.Quality or not cfg.HasTags or cfg:HasTags(ItemConfig.TAG_QUEST)
+        or cfg:HasTags(ItemConfig.TAG_GUPPY) then return end
+    local value=Valuation.value(id,state,cfg)
+    -- A second active that would never replace the die is often a free
+    -- reroll target. Preserve high-tier and route-specific tools.
+    local held=active[state.player:GetActiveItem(slot)]
+    if held and held.reroll and cfg.Type==ItemType.ITEM_ACTIVE and cfg.Quality<=2 and value<5
+        and not Valuation.equip(id,state,cfg) then value=0 end
+    return value,cfg.Quality
+end
+
 local function reroll(room,state)
-    if not state or state.blind or #state.pedestals==0 or state.lowGate then return false end
+    if state.blind or #state.pedestals==0 or state.lowGate or state.mirror then return false end
     local kind=state.player:GetPlayerType()
     if kind==PlayerType.PLAYER_ISAAC_B
         or (kind==PlayerType.PLAYER_ISAAC and state.player:HasCollectible(C.COLLECTIBLE_BIRTHRIGHT))
@@ -132,34 +156,47 @@ local function reroll(room,state)
         or state.player:HasCollectible(C.COLLECTIBLE_BINGE_EATER) then return false end
     local r=room:GetType()
     local premium=r==RoomType.ROOM_ANGEL or r==RoomType.ROOM_SECRET
+        or r==RoomType.ROOM_ULTRASECRET or r==RoomType.ROOM_PLANETARIUM
     local shop=r==RoomType.ROOM_SHOP
-    if not premium and not shop and r~=RoomType.ROOM_TREASURE and r~=RoomType.ROOM_BOSS then return false end
-    if not premium and not shop and #state.pedestals>1 then return false end
+    local devil=r==RoomType.ROOM_DEVIL
+    if not premium and not shop and not devil and r~=RoomType.ROOM_TREASURE and r~=RoomType.ROOM_BOSS
+        and r~=RoomType.ROOM_CURSE and r~=RoomType.ROOM_DEFAULT and r~=RoomType.ROOM_CHALLENGE
+        and r~=RoomType.ROOM_CHEST and r~=RoomType.ROOM_ARCADE and r~=RoomType.ROOM_SUPERSECRET then
+        return false
+    end
     if r==RoomType.ROOM_BOSS and state.stage>=2 and state.stage<=8 then
         for slot=0,7 do
             local door=room:GetDoor(slot)
             if door and door.TargetRoomType==RoomType.ROOM_ANGEL and door:IsOpen() then return false end
         end
     end
-    local usable,expendable=false,not shop
+    local usable,expendable,renewableOnly=false,not (shop or devil),false
     for _,item in ipairs(state.pedestals) do
         if shop then
             if item.Price>0 and state.coins>=item.Price then usable=true end
+        elseif devil then
+            if Valuation.dealCost(state,item.Price) then usable=true end
         elseif item.Price~=0 or item:IsShopItem() then return false
         else usable=true end
-        if item.OptionsPickupIndex~=0 then return false end
-        local config=Isaac.GetItemConfig():GetCollectible(item.SubType)
-        if not config or not config.Quality or config:HasTags(ItemConfig.TAG_QUEST)
-            or config:HasTags(ItemConfig.TAG_GUPPY) then return false end
-        local value=Valuation.value(item.SubType,state,config)
-        if value>0 then expendable=false end
-        if value>(premium and 2 or 1) then return false end
+        local value,quality=rollValue(item,state)
+        if not value or item.OptionsPickupIndex==nil then return false end
+        if value>0 or item.OptionsPickupIndex~=0 then expendable=false end
+        if value>2 or (quality>=3 and value>0) then return false end
+        if value==2 and not premium then
+            -- Keep a cheap item that solves a current need. A plain
+            -- quality-two item can use a rechargeable die, not a rare rune.
+            if quality<2 then return false end
+            renewableOnly=true
+        end
     end
-    return usable,expendable
+    return usable,expendable,renewableOnly
 end
 
 function Supplies.prepare(room,state,goals)
     local player=state.player
+    if state.room==RoomType.ROOM_TREASURE and not state.mirror then
+        state.progress.floor.treasureOpened=true
+    end
     local function rolls(id)
         local effect=active[id]
         return effect and (effect.reroll or effect.eliminate)
@@ -168,7 +205,7 @@ function Supplies.prepare(room,state,goals)
     if (not Activation.reliable(player) or (not rolls(player:GetActiveItem(slot))
         and not rolls(player:GetActiveItem(ActiveSlot.SLOT_POCKET))))
         and not (held and held.reroll) then return end
-    state.reroll,state.expendable=reroll(room,state)
+    state.reroll,state.expendable,state.renewableOnly=reroll(room,state)
     if not state.reroll then return end
     -- Recharge before approaching a pedestal that would be rerolled.
     for _,candidate in ipairs(goals) do
@@ -258,6 +295,7 @@ local function context(player,p,room,state,enemies,threats,fight)
         ctx.justCollected=ctx.rewardTaken and player:GetCollectibleCount()>fight.sawReward
         ctx.expendable,ctx.loose=state.expendable,state.loose
         ctx.reroll=state.reroll
+        ctx.renewableOnly=state.renewableOnly
         ctx.collect=state.goal and state.goal.collect
         ctx.stock=0
         local free=0
@@ -298,6 +336,15 @@ local function context(player,p,room,state,enemies,threats,fight)
     return ctx
 end
 
+local function ready(player,index,effect)
+    if Activation.ready(player,index,effect) then return true end
+    -- The Battery can still accept charge when the first bar is full.
+    if not effect or not effect.reroll or not player.GetActiveCharge
+        or not player:HasCollectible(C.COLLECTIBLE_BATTERY) then return false end
+    local cfg=Isaac.GetItemConfig():GetCollectible(player:GetActiveItem(index))
+    return cfg and (cfg.MaxCharges or 0)>0 and player:GetActiveCharge(index)>=cfg.MaxCharges
+end
+
 function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
     if state and state.lowGate and not p.imminent then return end
     if state and #state.pedestals>0 then fight.sawReward=player:GetCollectibleCount() end
@@ -315,13 +362,13 @@ function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
     local card,color=player:GetCard(0),player:GetPill(0)
     local reliable=Activation.reliable(player)
     local primary=reliable and active[id]
-    if primary and not Activation.ready(player,slot,primary) then primary=nil end
+    if primary and not ready(player,slot,primary) then primary=nil end
     local pocket=cards[card]
     if card==0 and color~=0 then pocket=pillKind(color,player,state) end
     local pocketSlot=ActiveSlot.SLOT_POCKET
     local secondary=player:GetActiveItem(pocketSlot)
     local useSecondary=reliable and card==0 and color==0 and player:GetActiveItem(ActiveSlot.SLOT_POCKET2)==0
-        and active[secondary] and Activation.ready(player,pocketSlot,active[secondary])
+        and active[secondary] and ready(player,pocketSlot,active[secondary])
     if useSecondary then pocket=active[secondary] end
     if not primary and not pocket then return end
     local ctx=context(player,p,room,state,enemies,threats,fight)
@@ -345,7 +392,8 @@ function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
         if not kind or (fight.used and frame<(fight.used[kind] or 0)) then return end
         if score>0 and (not chosen or score>chosen.score) then
             chosen={kind=kind,source=source,id=value,action=button,score=score,
-                charge=effect.partial and player.GetActiveCharge and ctx.charges}
+                charge=(effect.partial or (reusable and effect.reroll)) and player.GetActiveCharge and ctx.charges,
+                reserve=reusable and effect.reroll and player.GetBatteryCharge and player:GetBatteryCharge(index)}
         end
     end
     -- Reusable copies preserve the original. Echo Chamber can replay
@@ -375,7 +423,7 @@ function Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
         fight.used=fight.used or {}
         local lasting=chosen.kind=="damage" or chosen.kind=="homing" or chosen.kind=="resist"
             or chosen.kind=="spend" or chosen.kind=="flip" or chosen.kind=="reinforce"
-        fight.used[chosen.kind]=lasting and math.huge or frame+30
+        fight.used[chosen.kind]=lasting and math.huge or frame+(chosen.kind=="reroll" and 6 or 30)
         fight.nextUse=frame+3
         if state then fight.settle=frame+6 end
     end
@@ -388,15 +436,17 @@ function Supplies.matches(player,request)
     if (request.source=="Item" or request.source=="Pocket") and not Activation.reliable(player) then return false end
     if request.source=="Item" then
         if request.charge and player:GetActiveCharge(slot)~=request.charge then return false end
+        if request.reserve and player:GetBatteryCharge(slot)~=request.reserve then return false end
         if request.card and (player:GetCard(0)~=request.card or player:GetPill(0)~=request.color) then
             return false
         end
-        return player:GetActiveItem(slot)==request.id and Activation.ready(player,slot,active[request.id])
+        return player:GetActiveItem(slot)==request.id and ready(player,slot,active[request.id])
     elseif request.source=="Pocket" then
         if request.charge and player:GetActiveCharge(ActiveSlot.SLOT_POCKET)~=request.charge then return false end
+        if request.reserve and player:GetBatteryCharge(ActiveSlot.SLOT_POCKET)~=request.reserve then return false end
         return player:GetCard(0)==0 and player:GetPill(0)==0
             and player:GetActiveItem(ActiveSlot.SLOT_POCKET)==request.id
-            and Activation.ready(player,ActiveSlot.SLOT_POCKET,active[request.id])
+            and ready(player,ActiveSlot.SLOT_POCKET,active[request.id])
     elseif request.source=="Card" then
         return player:GetCard(0)==request.id
     end

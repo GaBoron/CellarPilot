@@ -155,7 +155,7 @@ local function risk(p, x, y, threats, t, fromX, fromY)
                 local cost=(8-gap)^2*1.4+(gap<1.5 and 950 or 0)
                 total=total+cost*((14-t)/12)^3
             end
-        elseif t<=10 then
+        elseif t<=10 and not e.evacuating then
             local safe = p.size + e.size + e.buffer
             local squared = dx*dx + dy*dy
             if squared < safe*safe then

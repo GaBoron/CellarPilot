@@ -187,11 +187,31 @@ function Nav.cross(map,node,p,fight)
     return dx,dy
 end
 
+local R=RoomType
+local function sideTrip(kind)
+    return kind==R.ROOM_CURSE or kind==R.ROOM_CHALLENGE
+end
+
+-- A free passage into a side room also forces our return to the secret
+-- room. It cannot serve as a route to the rooms beyond the paid exit.
+function Nav.returnDoor(graph,doors,state)
+    if state.room==R.ROOM_DEFAULT or state.room==R.ROOM_BOSS then return end
+    local fallback
+    for _,door in ipairs(doors) do
+        if graph[door.id] and not door.locked and not door.coinDoor and not sideTrip(door.kind)
+            and (not door.branch or door.kind==R.ROOM_BOSS) then
+            if door.kind==R.ROOM_DEFAULT or door.kind==R.ROOM_BOSS then return door end
+            if not state.mirror then fallback=fallback or door end
+        end
+    end
+    return fallback
+end
+
 -- Search the observed room graph for the nearest unexplored branch.
 -- Entering a large room through different cells still uses its SafeGridIndex.
 function Nav.chooseDoor(graph, current, doors, state)
     graph[current] = doors
-    local explore=not state.racing and not state.greed and not state.ascent and not state.lowGate
+    local explore=state.findMirror or not state.racing and not state.greed and not state.ascent and not state.lowGate
         and not state.role.fragile and state.role.hp>=5 and state.stage<=LevelStage.STAGE3_2
     local exitTier=explore and 6 or 4
     -- Never use the spiked exit when a bombed passage is open. This
@@ -208,11 +228,18 @@ function Nav.chooseDoor(graph, current, doors, state)
     while head <= #queue do
         local entry = queue[head]
         head = head + 1
+        if entry.first and (entry.id==state.fireRoom or entry.id==state.mirrorRoom) then
+            return entry.first,-9
+        end
         for _, door in ipairs(graph[entry.id]) do
             local id = door.id
             -- Keep locked branches in memory when a key is found elsewhere.
-            if door.kind==RoomType.ROOM_CURSE and not door.side and state.progress.floor.secret[id] then
+            if door.side and sideTrip(door.kind) and graph[id] then
+                -- Already looted. Never plan through a mandatory return.
+            elseif door.kind==RoomType.ROOM_CURSE and not door.side and state.progress.floor.secret[id] then
                 -- The secret side is also the only allowed return path.
+            elseif door.coinDoor and (state.coins<1 or not state.autoUse) then
+                -- This lock consumes a coin, not a key.
             elseif door.locked and not state.unlock and not graph[id] then
                 needsKey = state.seekKey
             elseif not visited[id] and (not door.locked or state.unlock) then

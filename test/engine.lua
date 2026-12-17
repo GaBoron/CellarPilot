@@ -266,6 +266,33 @@ do
         event(table.concat({"frame",frames,level:GetStage(),level:GetCurrentRoomIndex(),
             math.floor(p.Position.X),math.floor(p.Position.Y),p:GetHearts(),p:GetSoulHearts(),status}," "))
     end
+    local function switches(room)
+        local list={}
+        for i=0,room:GetGridSize()-1 do
+            local grid=room:GetGridEntity(i)
+            if grid and grid:GetType()==GridEntityType.GRID_PRESSURE_PLATE then
+                list[#list+1]=table.concat({i,grid:GetVariant(),grid.State,room:GetGridCollision(i)},":")
+            end
+        end
+        if #list==0 then return end
+        event("plates "..frames.." "..status.." "..table.concat(list," "))
+        if frames-roomTime==300 and not fight.plateFocus then
+            local layout={}
+            for i=0,room:GetGridSize()-1 do
+                local grid=room:GetGridEntity(i)
+                local kind=grid and grid:GetType()
+                local tile=kind==GridEntityType.GRID_PRESSURE_PLATE and "P"
+                    or kind==GridEntityType.GRID_POOP and ("p"..grid:GetVariant())
+                    or kind==GridEntityType.GRID_SPIKES and "S"
+                    or kind==GridEntityType.GRID_SPIKES_ONOFF and "T"
+                    or kind and room:GetGridCollision(i)==2 and ("["..kind.."]")
+                    or (room:GetGridCollision(i)==0 and "." or tostring(room:GetGridCollision(i)))
+                if i%room:GetGridWidth()==0 then layout[#layout+1]="/" end
+                layout[#layout+1]=tile
+            end
+            event("layout "..table.concat(layout))
+        end
+    end
     local function won(ending)
         if not checkpoint or checkpoint~=target() then return false end
         local level,p=game:GetLevel(),Isaac.GetPlayer(0)
@@ -327,6 +354,8 @@ do
             end
         else clearSince,cleared=nil,0 end
         if clearSince and frames-clearSince>1050 then return finish("stuck") end
+        local age=frames-roomTime
+        if not room:IsClear() and (age==20 or age==300 or age==1050) then switches(room) end
         if replay and frames>=replay.length then return finish("reference-end") end
         if frames-roomTime>13500 or frames>135000 then return finish("timeout") end
         if frames%90==1 then

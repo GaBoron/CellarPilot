@@ -1,4 +1,4 @@
--- Extra actions in cleared rooms. Price an obstacle by what removing it
+-- Price an obstacle by what removing it
 -- actually connects to the player's side of the room.
 local Nav=include("navigation")
 local O=include("opportunities")
@@ -50,6 +50,82 @@ local function rewards(s,map,seen,goals,doors)
         if tier and (not d.locked or s.unlock) then mark(d,tier+5) end
     end
     return worth
+end
+
+local function clearance(map,c)
+    local distance=math.huge
+    for _,b in ipairs(map.tnt) do
+        distance=math.min(distance,(b.x-c.x)^2+(b.y-c.y)^2)
+    end
+    return math.sqrt(distance)
+end
+
+-- Only fire on TNT when it actually blocks the switch. Find an approach
+-- from the plate side, and price nearby barrels as potential chain hits.
+local function switchShot(map,seen,p)
+    local canRisk=p.shield or (p.hp>=4 and not p.role.fragile)
+    if p.role.twins then canRisk=p.hp>=4 and (p.partnerHp or 0)>=3 end
+    local behind,barrels={},{}
+    for i,plate in pairs(map.plates) do
+        if seen[i] then return end
+        for j in pairs(Nav.reachable(map,plate)) do behind[j]=true end
+    end
+    for _,b in ipairs(map.tnt) do barrels[Nav.index(map,b.x,b.y)]=b end
+    local best,score=nil,math.huge
+    for i in pairs(barrels) do
+        local opens=false
+        for _,j in ipairs(neighbors(map,i)) do if behind[j] then opens=true end end
+        if opens then
+            for _,step in ipairs({1,-1,map.width,-map.width}) do
+                for n=1,math.floor(p.reach/40) do
+                    local j=i+step*n
+                    if map.solid[j]~=false or barrels[j] then break end
+                    if seen[j] and n>=3 then
+                        local c=seen[j].cell
+                        local risk=math.max(0,118-clearance(map,c))
+                        local cost=risk*8+seen[j].steps*2-n*5
+                        if cost<score and (risk==0 or canRisk) then
+                            local dir=step>0 and -1 or 1
+                            local horizontal=math.abs(step)==1
+                            best={x=c.x,y=c.y,sx=horizontal and dir or 0,sy=horizontal and 0 or dir,barrel=i}
+                            score=cost
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- A distant target can light another barrel next to the firing lane.
+-- Step away as soon as the tear is on its way, then reassess the path.
+function Obstacles.plate(map,seen,p,fight,frame)
+    if #map.tnt==0 or p.incoming or map.nearBomb or p.detached then return end
+    local retreat=fight.afterShot
+    if retreat and frame<retreat.untilFrame and seen[retreat.index] then
+        return seen[retreat.index].cell
+    end
+    local best=switchShot(map,seen,p)
+    if best and p.tears and (p.x-best.x)^2+(p.y-best.y)^2<15^2 then
+        for _,tear in ipairs(p.tears) do
+            if tear.vx*best.sx+tear.vy*best.sy>0 and (tear.x-p.x)^2+(tear.y-p.y)^2<40^2 then
+                local gap=clearance(map,p)
+                local stop
+                for i,node in pairs(seen) do
+                    if node.steps<=2 then
+                        local d=clearance(map,node.cell)-node.steps*4
+                        if d>gap then gap,stop=d,i end
+                    end
+                end
+                if stop then
+                    fight.afterShot={index=stop,untilFrame=frame+32}
+                    return seen[stop].cell
+                end
+            end
+        end
+    end
+    return best
 end
 
 local function shoot(s,map,seen,goals,p,b,label,rank)

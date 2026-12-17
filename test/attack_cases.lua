@@ -241,6 +241,51 @@ return function(setup,entity,step,axis,move,blocked,vec,distance)
         room.GetGridEntity=old
         assert(left==0,"missed pressure plates")
     end
+    -- A switch behind a single entrance. Test the actual input reaching
+    -- the obstacle, then remove it and require contact with the switch.
+    for _,kind in ipairs({"grid","movable","timed","fragile","bypass"}) do
+        local p,items,rocks=setup()
+        local room=Game():GetRoom()
+        local old=room.GetGridEntity
+        local G=GridEntityType
+        local plate={State=0,GetType=function() return G.GRID_PRESSURE_PLATE end,
+            GetVariant=function() return 0 end}
+        local block={State=0,GetType=function() return kind=="timed" and G.GRID_SPIKES_ONOFF or G.GRID_TNT end}
+        local opened=false
+        for y=1,7 do rocks[y*15+8]=true end
+        if kind=="bypass" then rocks[3*15+8]=nil end
+        if kind=="timed" then rocks[68]=nil end
+        if kind=="fragile" then
+            p.health=1
+            for x=1,7 do items[x]=entity(EntityType.ENTITY_MOVABLE_TNT,x*40,120,12) end
+        end
+        if kind=="movable" then
+            rocks[68],block=nil,nil
+            items[1]=entity(EntityType.ENTITY_MOVABLE_TNT,320,160,12)
+        end
+        function room:GetGridEntity(i)
+            if i==71 then return plate end
+            if i==68 and not opened then return block end
+        end
+        for t=1,360 do
+            if kind=="timed" then block.State=(t-1)%120>=60 and 1 or 0 end
+            step(t==1 and Keyboard.KEY_F8 or nil)
+            if axis(5,4)>0 then
+                assert(kind=="grid" or kind=="movable","unsafe or unnecessary TNT shot")
+                assert(p.Position.X<=211 and math.abs(p.Position.Y-160)<10)
+                opened,items[1],rocks[68]=true,nil,nil
+            end
+            move(p.Size)
+            if kind=="timed" and math.abs(p.Position.X-320)<20 then
+                assert(block.State==1,"walked onto raised spikes")
+            end
+            if distance(p.Position,room:GetGridPosition(71))<12 then break end
+        end
+        room.GetGridEntity=old
+        if kind~="fragile" then
+            assert(distance(p.Position,room:GetGridPosition(71))<12,"blocked plate: "..kind)
+        end
+    end
     local clearance=math.huge
     local slow=math.huge
     for i=0,23 do

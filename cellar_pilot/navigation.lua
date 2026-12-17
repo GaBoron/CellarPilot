@@ -71,6 +71,31 @@ function Nav.plate(map,seen,p,fight,frame)
     end
 end
 
+-- Plan as far as the switch, then wait on solid ground for a fresh
+-- opening. A retracted spike lasts about 60 updates in a trap room.
+function Nav.pulsePlate(map,seen,p,fight,frame)
+    local since=fight.pulseSince or {}
+    fight.pulseSince=since
+    for i,pulse in pairs(map.pulses) do
+        since[i]=pulse.down and (since[i] or frame) or nil
+        map.cells[i]=pulse.cell
+    end
+    local future=Nav.reachable(map,p)
+    local goal=Nav.plate(map,future,p,fight,frame)
+    local here=Nav.index(map,p.x,p.y)
+    for i in pairs(map.pulses) do
+        if not goal or (not map.pulses[here] and (not since[i] or frame-since[i]>27)) then
+            map.cells[i]=nil
+        end
+    end
+    if not goal then return nil,seen end
+    local step=future[Nav.index(map,goal.x,goal.y)].first
+    if step and not map.cells[Nav.index(map,step.x,step.y)] then
+        return map.cells[here],seen
+    end
+    return goal,future
+end
+
 function Nav.waypoint(map, seen, p, goal)
     local node = seen[Nav.index(map, goal.x, goal.y)]
     if not node then return nil end

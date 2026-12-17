@@ -92,6 +92,7 @@ end
 
 local function grid(room, flying,state,goals,g)
     local sacrifice=room:GetType()==RoomKind.ROOM_SACRIFICE
+    local lowered,solved
     local map = {x=g.x,y=g.y,width=g.width,cells={},solid={},exits={},plates={},
         walls={},blocks={},bystanders={},spikes={},blasts={},bombs={},tnt={}}
     for i=0,g.size-1 do
@@ -100,7 +101,17 @@ local function grid(room, flying,state,goals,g)
         local entity = room:GetGridEntity(i)
         local kind = entity and entity:GetType()
         local spikes = kind == Grid.GRID_SPIKES or kind == Grid.GRID_SPIKES_ONOFF
+        if spikes and state and entity.State==1 and not sacrifice and pos.inside
+            and collision==Collision.COLLISION_NONE then
+            lowered=lowered or {}
+            lowered[i]=pos
+        end
         if kind==Grid.GRID_SPIKES then map.spikes[i]=true end
+        if kind==Grid.GRID_SPIKES_ONOFF and not flying and not state and pos.inside
+            and collision==Collision.COLLISION_NONE and not sacrifice then
+            map.pulses=map.pulses or {}
+            map.pulses[i]={cell=pos,down=entity.State==1}
+        end
         local wall = collision >= Collision.COLLISION_WALL
         map.walls[i]=wall
         if kind==Grid.GRID_TNT and collision>=Collision.COLLISION_OBJECT then
@@ -115,12 +126,16 @@ local function grid(room, flying,state,goals,g)
                 addExit(map,state,pos,entity:GetVariant()==1 and "Void" or "Descend","exit"..i)
             end
         end
-        if kind==Grid.GRID_PRESSURE_PLATE and not state and entity:GetVariant()==0 and entity.State==0 then
-            map.plates[i]=map.cells[i]
+        if kind==Grid.GRID_PRESSURE_PLATE and entity:GetVariant()==0 then
+            if not state and entity.State==0 then map.plates[i]=map.cells[i] end
+            if state and entity.State==3 then solved=true end
         elseif kind and state then
             Opportunities.grid(state,map,goals,i,pos,kind,entity:GetVariant(),entity.State,entity.VarData)
             Obstacles.grid(map,i,pos,kind,entity:GetVariant(),collision)
         end
+    end
+    if solved and lowered then
+        for i,pos in pairs(lowered) do map.cells[i],map.spikes[i]=pos,nil end
     end
     return map
 end
@@ -354,7 +369,7 @@ function World.scan(room, level, player, autoUse, p, route, progress,fight,frame
         for _,barrel in ipairs(map.tnt) do
             if (p.x-barrel.x)^2+(p.y-barrel.y)^2<118^2 then
                 p.barrels=map.tnt
-                if not clear then
+                if not clear and (not next(map.plates) or #enemies>0 or p.incoming) then
                     threats[#threats+1]={x=barrel.x,y=barrel.y,vx=0,vy=0,size=18,buffer=82,weight=0.04}
                 end
             end

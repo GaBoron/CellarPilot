@@ -288,7 +288,14 @@ local function update()
         -- Combat.plan still prioritizes a vulnerable enemy over this goal.
         if not combatOnly and next(map.plates) then
             goal=Nav.plate(map,seen,p,fight,frame)
-            if goal then status="Switch" end
+            if not goal and #enemies==0 and map.pulses then
+                goal,seen=Nav.pulsePlate(map,seen,p,fight,frame)
+            end
+            if not goal and #enemies==0 then
+                if p.role.twins and twin then p.partnerHp=other:GetHearts()+other:GetSoulHearts() end
+                goal=Obstacles.plate(map,seen,p,fight,frame)
+            end
+            if goal then status=goal.barrel and "Clear switch path" or "Switch" end
         end
     end
     local mx,my,sx,sy,escaping,target = Combat.plan(map,seen,p,enemies,threats,goal,fight)
@@ -300,7 +307,7 @@ local function update()
         sx,sy=Forgotten.throw(p,target,sx,sy,fight,frame)
         charging=nil
     else
-        sx,sy,charging=Charge.input(p,charging,sx,sy,target,clear)
+        sx,sy,charging=Charge.input(p,charging,sx,sy,target,clear or (goal and goal.sx~=nil))
     end
     if charging and not escaping then status=charging.kind..(charging.release>0 and " fire" or " charge") end
     local use

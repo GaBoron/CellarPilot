@@ -135,10 +135,6 @@ local function update()
     local mover=soul or player
     if player:IsDead() or (soul and soul:IsDead()) or not mover.ControlsEnabled then return release() end
     local room, level = game:GetRoom(), game:GetLevel()
-    if combatOnly and room:IsClear() then
-        status = "Manual travel"
-        return release()
-    end
     local frame = game:GetFrameCount()
     local p = World.player(player)
     if soul then Forgotten.profile(p,soul,fight,frame) end
@@ -146,9 +142,14 @@ local function update()
     local items=autoUse and not p.detached
     local map, enemies, threats, goals, doors, state = World.scan(room,level,player,items,p,
         Routes.names[routeIndex],progress)
+    local clear=not not state
+    if combatOnly and clear then
+        status = "Manual travel"
+        return release()
+    end
     local seen = Nav.reachable(map,p)
     if p.detached then
-        local bone,sx,sy=Forgotten.recover(map,seen,p,enemies,frame,fight,room:IsClear())
+        local bone,sx,sy=Forgotten.recover(map,seen,p,enemies,frame,fight,clear)
         if bone then
             status="Recover skeleton"
             local mx,my=Combat.plan(map,seen,p,{},threats,bone,fight)
@@ -157,7 +158,7 @@ local function update()
     end
     local goal
     if items then p.imminent=Supplies.imminent(player,p,threats) end
-    if room:IsClear() then
+    if clear then
         if p.imminent then
             local use=Supplies.choose(player,p,room,state,enemies,threats,fight,frame)
             local mx,my=Combat.plan(map,seen,p,{},threats,nil,fight)
@@ -239,7 +240,7 @@ local function update()
                 end
             end
         else
-            if map.nearBomb or p.incoming or map.pursued then
+            if map.nearBomb or p.incoming or map.pursued or #threats>0 then
                 status="Dodge"
                 local mx,my=Combat.plan(map,seen,p,{},threats,nil,fight)
                 return drive(mx,my,0,0,player)
@@ -256,7 +257,7 @@ local function update()
                     .." / doors "..table.concat(hints,", "))
                 fight.reported=status
             end
-            return release()
+            return drive(0,0,0,0,player)
         end
     else
         status = "Combat"
@@ -276,7 +277,7 @@ local function update()
         sx,sy=Forgotten.throw(p,target,sx,sy,fight,frame)
         charging=nil
     else
-        sx,sy,charging=Charge.input(p,charging,sx,sy,target,room:IsClear())
+        sx,sy,charging=Charge.input(p,charging,sx,sy,target,clear)
     end
     if charging and not escaping then status=charging.kind..(charging.release>0 and " fire" or " charge") end
     local use

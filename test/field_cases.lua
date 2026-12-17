@@ -39,6 +39,27 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
         end
         error("timeout "..status().." at "..p.Position.X..","..p.Position.Y)
     end
+    -- NP1G XNHY: a red chest spawned spiders in a challenge room
+    -- while the engine still reported IsClear and the exits were shut.
+    start()
+    stage,kind=3,R.ROOM_CHALLENGE
+    p.Position.X,p.Position.Y=220,160
+    items[1]=pickup(V.PICKUP_REDCHEST,240,200,802)
+    expect("Red chest",K.KEY_F8)
+    items[1]=nil
+    step()
+    assert(input(A.ACTION_LEFT)~=nil,"auto handed control back between waves")
+    items[1]=entity(EntityType.ENTITY_SPIDER,340,160,8)
+    items[1].HitPoints=8
+    items[2]=pickup(V.PICKUP_REDCHEST,220,200,803)
+    for _=1,6 do
+        step()
+        assert(input(A.ACTION_SHOOTRIGHT)==1,"ignored a live spider after clear")
+        assert(not input(A.ACTION_BOMB),"spent a bomb during a chest ambush")
+    end
+    items[1],items[2]=nil,nil
+    gate(2,85,R.ROOM_DEFAULT,true)
+    run(125,function(_,x) return x>524 end,true)
     for _,t in ipairs({R.ROOM_CURSE,R.ROOM_CHALLENGE}) do
         start()
         layout[84]={Type=kind}
@@ -110,7 +131,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     end,true)
     start()
     gate(2,85,R.ROOM_ARCADE,false)
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.coins=1
     expect("Arcade")
     run(180,function(_,x)
@@ -120,12 +141,12 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     start()
     kind=R.ROOM_CURSE
     layout[85]={Type=R.ROOM_SECRET}
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     start()
     gate(0,83,R.ROOM_CURSE,true)
     layout[96]={Type=R.ROOM_SECRET}
     p.health=10
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     start()
     layout[85]={Type=R.ROOM_SUPERSECRET}
     gate(1,71,R.ROOM_BOSS,true)
@@ -212,7 +233,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     end
     start()
     tile(73,G.GRID_POOP,0)
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     tile(73,G.GRID_POOP,3)
     expect("Clear poop")
     start()
@@ -229,7 +250,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     end
     barrier(G.GRID_LOCK)
     p.keys=1
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.keys=2
     expect("Key block")
     barrier(G.GRID_ROCK)
@@ -241,7 +262,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     p.trinket=TrinketType.TRINKET_LUCKY_TOE
     expect("Upgrade trinket")
     p.trinket,trinket.SubType=trinket.SubType,p.trinket
-    expect("Manual travel")
+    expect("Replan")
     start()
     slot(2)
     gate(2,85,R.ROOM_CHALLENGE,false,1)
@@ -269,7 +290,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     kind=R.ROOM_SHOP
     slot(8)
     p.coins=20
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.coins=31
     expect("Donate coin")
     function Isaac.GetItemConfig()
@@ -277,19 +298,19 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     end
     local offer=pickup(V.PICKUP_COLLECTIBLE,400,160,77)
     offer.Price,items[2],p.coins=15,offer,10
-    expect("Manual travel")
+    expect("Replan")
     expect("Bank for item",K.KEY_F10)
     start()
     kind=R.ROOM_SHOP
     items[1]=entity(EntityType.ENTITY_SHOPKEEPER,280,160,10)
     p.bombs=1
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.bombs=3
     expect("Shopkeeper")
     start()
     gate(1,GridRooms.ROOM_SECRET_EXIT_IDX,R.ROOM_SECRET_EXIT,false)
     p.health,p.keys,p.Damage=8,1,5
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.keys=2
     expect("Alt")
     -- Simulate a solid entity below the collision grid. Continuing to
@@ -369,7 +390,10 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
             expect("Boss")
             assert(input(A.ACTION_RIGHT)==1)
         else
-            for _=1,80 do expect("Manual travel") end
+            for _=1,80 do expect("Replan") end
+            gate(2,85,R.ROOM_BOSS,true)
+            expect("Boss")
+            assert(input(A.ACTION_RIGHT)==1,"did not resume after a delayed door opening")
         end
     end
     for _,speed in ipairs({0.85,1,1.3}) do
@@ -397,7 +421,7 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     grid[67]={GetType=function() return G.GRID_TRAPDOOR end,GetVariant=function() return 0 end}
     for frame=1,140 do
         expect("Check Hush",frame==1 and K.KEY_F8 or nil)
-        assert(input(A.ACTION_LEFT)==nil and input(A.ACTION_DOWN)==nil)
+        assert(input(A.ACTION_LEFT)==0 and input(A.ACTION_DOWN)==0)
     end
     return {sides="pass",super="pass",rocks="pass",spikes="pass",trinkets="pass",sacks="pass",
         obstacles="pass",payments="pass",healthGates="pass",downpour="pass",backtrack="pass",

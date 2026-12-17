@@ -86,19 +86,19 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     assert(p.health==5)
     expect("Retreat")
     for _=1,65 do move() step() end
-    assert(input(A.ACTION_RIGHT)==nil and math.abs(p.Position.X-240)+math.abs(p.Position.Y-160)>65)
+    assert(input(A.ACTION_RIGHT)==0 and math.abs(p.Position.X-240)+math.abs(p.Position.Y-160)>65)
     p=start({slot})
     p.character=PlayerType.PLAYER_KEEPER
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     slot.Variant=4
     p=start({slot})
     p.coins=15
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.coins=16
     expect("Beggar")
     slot.Variant=7
     p.keys=2
-    expect("Manual travel")
+    expect("Replan")
     p.keys=3
     expect("Key master")
     local function sacrifice(hp,options)
@@ -165,17 +165,17 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     assert(sacrifice(16,{spent=11})==0,"entered the dark room by accident")
     p=start()
     gate(2,85,R.ROOM_CURSE)
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.CanFly=true
     expect("Curse")
     gate(2,85,R.ROOM_CHALLENGE)
     expect("Challenge")
     p.health=2
-    expect("Manual travel")
+    expect("Replan")
     p=start()
     gate(2,G.ROOM_DEVIL_IDX,R.ROOM_DEVIL)
     p.health=3
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.health=6
     expect("Devil")
     gate(2,G.ROOM_DEVIL_IDX,R.ROOM_ANGEL)
@@ -185,7 +185,7 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     p=start({red})
     p.health,p.character=2,PlayerType.PLAYER_EVE
     function p:GetSoulHearts() return 4 end
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.character=PlayerType.PLAYER_ISAAC
     expect("Heal")
     red.SubType=HeartSubType.HEART_SOUL
@@ -339,7 +339,7 @@ return function(setup,entity,pickup,step,input,move,room,level,game,status,setCl
     p=start({deal})
     step(K.KEY_F9)
     p.character,p.items=PlayerType.PLAYER_ISAAC_B,8
-    expect("Manual travel",K.KEY_F8)
+    expect("Replan",K.KEY_F8)
     p.owned=C.COLLECTIBLE_BIRTHRIGHT
     expect("Passive")
     p.character=PlayerType.PLAYER_CAIN_B

@@ -55,11 +55,11 @@ return function(setup,pickup,step,move,room,status)
     p.active=C.COLLECTIBLE_D6
     items[1]=offer(C.COLLECTIBLE_HOURGLASS)
     step()
-    assert(status():find("Manual travel"),"reclaimed the dropped active")
+    assert(status():find("Replan"),"reclaimed the dropped active")
     p=setup({offer(C.COLLECTIBLE_D6)})
     p.active=C.COLLECTIBLE_HOURGLASS
     function p:HasCollectible(id) return id==C.COLLECTIBLE_SCHOOLBAG end
-    begin("Manual travel")
+    begin("Replan")
 
     -- This stat upgrade has no entry in the hand-authored passive table.
     -- Keep it for a slow shooter and reroll it when fire rate is good.
@@ -77,7 +77,7 @@ return function(setup,pickup,step,move,room,status)
     stock.Price=15
     p=setup({stock})
     function p:GetNumCoins() return 20 end
-    begin("Manual travel")
+    begin("Replan")
     function p:HasCollectible(id) return id==C.COLLECTIBLE_HOST_HAT end
     step()
     assert(status():find("Buy item"))
@@ -104,11 +104,11 @@ return function(setup,pickup,step,move,room,status)
     begin("Deal")
     function high:IsBlind() return true end
     step()
-    assert(status():find("Manual travel"),"paid for a hidden deal")
+    assert(status():find("Replan"),"paid for a hidden deal")
     high.IsBlind=nil
     p.health=6
     step()
-    assert(status():find("Manual travel"),"unsafe early devil trade")
+    assert(status():find("Replan"),"unsafe early devil trade")
     high.Price=PickupPrice.PRICE_THREE_SOULHEARTS
     p=setup({high})
     function p:GetSoulHearts() return 6 end
@@ -125,18 +125,18 @@ return function(setup,pickup,step,move,room,status)
     kind=RoomType.ROOM_DEFAULT
     p=setup({old})
     function p:GetNumKeys() return 1 end
-    begin("Manual travel")
+    begin("Replan")
     function level:GetStage() return LevelStage.STAGE4_2 end
     step()
     assert(status():find("Last key"))
     old.SubType=ChestSubType.CHEST_OPENED
     step()
-    assert(status():find("Manual travel"),"pursued an opened chest")
+    assert(status():find("Replan"),"pursued an opened chest")
     level.GetStage=getStage
     local haunted=pickup(V.PICKUP_HAUNTEDCHEST,240,160,89)
     p=setup({haunted})
     p.health=1
-    begin("Manual travel")
+    begin("Replan")
     p.health=8
     step()
     assert(status():find("Haunted chest"))
@@ -147,12 +147,12 @@ return function(setup,pickup,step,move,room,status)
     kind=RoomType.ROOM_DEFAULT
     p=setup({offer(T.TRINKET_CURVED_HORN,nil,true)})
     p.trinket=T.TRINKET_TICK
-    begin("Manual travel")
+    begin("Replan")
     p.trinket=0
     step()
     assert(status():find("Trinket"))
     p=setup({offer(T.TRINKET_PANIC_BUTTON,nil,true)})
-    begin("Manual travel")
+    begin("Replan")
     items={offer(T.TRINKET_SIGIL_OF_BAPHOMET,nil,true)}
     p=setup(items)
     first(p,items,"Trinket",T.TRINKET_SIGIL_OF_BAPHOMET)

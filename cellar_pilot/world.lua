@@ -343,6 +343,16 @@ function World.scan(room, level, player, autoUse, p, route, progress)
         end
     end
     Routes.observe(progress,room,level,enemies)
+    -- Opening a chest or paying a machine can spawn enemies without
+    -- changing the room's clear flag. Suspend looting and navigation
+    -- until they die. Permanent pursuers still allow travel.
+    if state then
+        for _,enemy in ipairs(enemies) do
+            if enemy.kind~=Entity.ENTITY_DARK_ESAU and (enemy.vulnerable or enemy.fixed) then
+                return map,enemies,threats,{},{}
+            end
+        end
+    end
     Opportunities.room(state,room,level,goals,map)
     local diagonal=state and autoUse and not flying and not state.role.fragile and state.role.hp>=4
         and state.room~=RoomKind.ROOM_SACRIFICE and not state.lowGate and #threats==0

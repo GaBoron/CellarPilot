@@ -155,6 +155,16 @@ function api.check()
     door,clear=true,true
     step(Keyboard.KEY_F7)
     assert(input(A.ACTION_RIGHT)==nil)
+    -- Fight hands back movement after a clear but must retake control
+    -- when a new enemy appears without locking the doors.
+    local spider=entity(EntityType.ENTITY_SPIDER,210,160,8)
+    spider.HitPoints=6
+    entities={spider}
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT)==1)
+    entities={}
+    step()
+    assert(input(A.ACTION_RIGHT)==nil)
     clear=false
     local enemy=entity(10,300,160,12)
     enemy.HitPoints=5
@@ -182,7 +192,7 @@ function api.check()
     entities={entity(EntityType.ENTITY_FIREPLACE,400,200,15)}
     entities[1].Variant=4
     step(Keyboard.KEY_F7)
-    assert(input(A.ACTION_RIGHT)==nil, "manual travel should release input near white fire")
+    assert(input(A.ACTION_RIGHT)==0, "auto should keep control without walking into the fire")
     step(Keyboard.KEY_F8)
     assert(input(0)==nil)
     count=2
@@ -447,7 +457,8 @@ function api.decisions()
     local function first()
         for frame=1,200 do
             step(frame==1 and Keyboard.KEY_F8 or nil)
-            if input(A.ACTION_RIGHT)==nil then return "manual" end
+            assert(input(A.ACTION_RIGHT)~=nil, "dropped auto input")
+            if status:find("Replan") then return "skip" end
             move(player.Size)
             for _,item in ipairs(entities) do
                 if distance(item.Position,player.Position)<20 then return item.InitSeed end
@@ -462,7 +473,7 @@ function api.decisions()
     assert(first()==2,"spent the last key in transit")
     setup({chest})
     keys=1
-    assert(first()=="manual")
+    assert(first()=="skip")
     setup({chest})
     keys=2
     assert(first()==1)
@@ -472,7 +483,7 @@ function api.decisions()
     setup({chest})
     keys=5
     function player:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_PAY_TO_PLAY end
-    assert(first()=="manual","spent coins")
+    assert(first()=="skip","spent coins")
     function player:GetTrinketMultiplier(id) return id==TrinketType.TRINKET_PAPER_CLIP and 1 or 0 end
     step(Keyboard.KEY_F8)
     assert(first()==1)
@@ -522,12 +533,12 @@ function api.decisions()
     assert(first()==5,"ignored critical health")
     setup({high})
     high.Price=-1
-    assert(first()=="manual","accepted deal")
+    assert(first()=="skip","accepted deal")
     high.Price=0
     high.Position=vec(440,160)
     setup({low,high})
     function level:GetCurses() return LevelCurse.CURSE_OF_BLIND end
-    assert(first()=="manual","used hidden quality")
+    assert(first()=="skip","used hidden quality")
     function level:GetCurses() return 0 end
 
     local function branch(hp,clips,haveKey)

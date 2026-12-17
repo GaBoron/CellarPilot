@@ -11,7 +11,7 @@
 5. **F9** 循环切换目标路线，屏幕下方显示当前选择。在贪婪模式中自动按 `Greed` 处理。
 6. **F10** 切换普通商店捐款机策略。每局默认 `Save`，持有至少 30 枚硬币时可能捐款。`Spend` 允许在购买高价值道具差少量钱时炸捐款机，会消耗已存款项。`Off` 跳过这两种操作。
 
-显示 `Manual travel` 时可以自己走动。需要手动选道具或走特殊路线时，建议先按 F8 关闭托管。显示 `Off - see log` 时，在游戏的 `log.txt` 中搜索 `[Cellar Pilot]`。
+`Auto` 下显示 `Replan` 时仍在托管。暂时没有可达目标时，角色会停下并持续检查出口、拾取物和威胁。清房后开箱刷出敌人也会重新战斗。只有 `Fight` 模式会在清房后显示 `Manual travel` 并交还移动。想手动接管时按 F8 关闭托管。若显示 `Off - see log`，请在游戏的 `log.txt` 中搜索 `[Cellar Pilot]`。
 
 ## 突围和道具使用
 
@@ -96,7 +96,7 @@ python test/play.py simulate '{"scenario":"floor","seed":1,"sample_every":30}'
 
 [实机驱动](test/windows_lab.py)需要 REPENTOGON、`psutil` 和 `pywin32`，并要求安装目录中的 Lua 文件与源码相同。游戏和启动器须先关闭，期间不要同时开游戏。驱动使用不可见桌面，仍共用游戏目录和配置。仅在 Steam 已运行时允许开局，期间 Steam 可能显示游戏中。
 
-驱动会拒绝覆盖已有本地存档，并要求取消设置 `PILOT_TEST_SAVE`。它先备份原文件，临时关闭云存档、失焦暂停和声音，再把校验过的全成就档复制到临时本地 1 号槽。Steam 存档仅用于前后比对。结束后恢复原文件并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
+驱动会拒绝覆盖已有本地存档，并要求取消设置 `PILOT_TEST_SAVE`。它先备份原文件，临时关闭云存档、失焦暂停和声音，再把校验过的全成就档复制到原版游戏的临时本地 1 号槽。由 REPENTOGON 导入当前引擎支持的解锁项。选档确认只发给不可见桌面上本次启动的游戏窗口。Steam 存档仅用于前后比对。结束后恢复原文件并校验。遇到异常中断时，先检查日志旁的 `.rollback.zip` 和配置恢复情况。
 
 ```powershell
 python test/windows_lab.py --allow-local-copy --seed 166296294 --first 0 --count 1 --updates 72 --seconds 600 --log "$env:TEMP\pilot-run.log"

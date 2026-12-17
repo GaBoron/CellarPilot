@@ -78,7 +78,7 @@ def driver(args):
     reference = pilot_trace.read(args.reference_log, args.seed) if args.reference_log else None
     jobs = [] if reference else native.matrix(args.seed)[args.first:args.first + args.count]
     queue = native.queue(jobs, args.updates, reference=reference).encode()
-    queue += b"\nqueue.menuSlot1=true\nqueue.requiredUnlocks={"
+    queue += b"\nqueue.menuSlot1=true\nqueue.localKeys=true\nqueue.requiredUnlocks={"
     queue += ",".join(map(str, save_fixture.REQUIRED)).encode() + b"}"
     audit = b"local audit=nil"
     if args.audit:
@@ -188,7 +188,9 @@ def restore(before, archive):
     require(not errors, f"Recovery required from {archive}: {errors}")
     disposable = []
     for path in tracked() - before.keys():
-        if (path.is_relative_to(SAVES) or path.is_relative_to(GAME / "data")) and re.fullmatch(
+        if path == SAVES / "persistentgamedata1.dat":
+            disposable.append(path)
+        elif (path.is_relative_to(SAVES) or path.is_relative_to(GAME / "data")) and re.fullmatch(
                 r"(?i)(?:\d{8}\.)?rgon_persistentgamedata[123]\.dat|savesyncstatus\.json|"
                 r"(?:ex_)?(?:local_)?gamestate[123]\.(?:dat|json)|save[123]\.dat", path.name):
             disposable.append(path)
@@ -224,10 +226,34 @@ def decline_self_update(desktop, launcher_pid):
     return False
 
 
+def local_confirm(desktop, running):
+    # Only post to a top-level window of this job on the new desktop.
+    # Never focus a window or issue a system-wide keyboard event.
+    windows = []
+    for hwnd in desktop.EnumDesktopWindows():
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if pid not in running or win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+            continue
+        if Path(psutil.Process(pid).exe()) not in (GAME / "isaac-ng.exe", GAME / "Repentogon/isaac-ng.exe"):
+            continue
+        left, top, right, bottom = win32gui.GetClientRect(hwnd)
+        title = win32gui.GetWindowText(hwnd)
+        if (right - left >= 320 and bottom - top >= 180 and win32gui.GetClassName(hwnd) != "#32770"
+                and win32gui.IsWindowVisible(hwnd) and "isaac" in title.lower()):
+            windows.append(hwnd)
+    require(len(windows) == 1, f"Expected one game window, got {len(windows)}")
+    window = windows[0]
+    print("Local confirm:", win32gui.GetClassName(window), flush=True)
+    win32gui.PostMessage(window, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001c0001)
+    time.sleep(0.09)
+    win32gui.PostMessage(window, win32con.WM_KEYUP, win32con.VK_RETURN, -1071906815)
+
+
 def monitor(job, output, seconds, previous, desktop, launcher_pid):
     deadline = time.monotonic() + seconds
     offset, tail = 0, b""
     declined = False
+    keys = set()
     while time.monotonic() < deadline:
         time.sleep(0.5)
         running = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicProcessIdList)
@@ -249,8 +275,15 @@ def monitor(job, output, seconds, previous, desktop, launcher_pid):
             lines = (tail + data).split(b"\n")
             tail = lines.pop()
             for line in lines:
+                if line.strip().endswith((b"[PilotLab] menu key title", b"[PilotLab] menu key save")):
+                    key = line.strip().split()[-1]
+                    require(key not in keys, "Duplicate confirmation")
+                    keys.add(key)
+                    local_confirm(desktop, running)
                 if any(s in line for s in (b"from Steam Cloud", b"to Steam Cloud", b"SteamCloud!")):
                     raise RuntimeError("Cloud access detected")
+                if b"Different number of achievements" in line:
+                    raise RuntimeError("Incompatible engine slot: " + line.decode("utf-8", "replace"))
                 if re.search(rb"\[PilotLab\] (?:bootstrap|menu|profile|fixture|replay|loop|audit|begin|loadout|boss|result|abort|finish)", line):
                     print(line.decode("utf-8", "replace").strip(), flush=True)
                 if b"[PilotLab] abort" in line or b"Lua Error" in line or b"Error in mod" in line:
@@ -332,7 +365,10 @@ def main(args):
             for file, cfg in configs.items():
                 file.write_bytes(cfg)
                 require(file.read_bytes() == cfg, "Could not verify offline mode")
-            slot = OFFLINE / "rgon_persistentgamedata1.dat"
+            # A vanilla Rep+ profile may have more achievements than the
+            # installed RGON build. Let its native first-run import copy
+            # shared unlocks into a correctly sized local RGON slot.
+            slot = SAVES / "persistentgamedata1.dat"
             with slot.open("xb") as copy:
                 copy.write(fixture)
             require(slot.read_bytes() == fixture, "Local test slot mismatch")

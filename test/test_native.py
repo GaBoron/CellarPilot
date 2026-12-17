@@ -195,7 +195,7 @@ class NativeTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     """Exercise the private driver with a synthetic menu and no game process."""
 
-    def engine(self, menu=True, job=(1, 5, 2063228875), reference=None):
+    def engine(self, menu=True, job=(1, 5, 2063228875), reference=None, local_keys=False):
         lua = LuaRuntime()
         lua.globals().actor, lua.globals().route, lua.globals().seed = job
         lua.execute("""
@@ -291,6 +291,8 @@ class EngineTests(unittest.TestCase):
         script = native.queue([] if reference else [job], reference=reference) + "\n"
         if menu:
             script += "queue.menuSlot1=true\n"
+            if local_keys:
+                script += "queue.localKeys=true\n"
             script += "queue.requiredUnlocks={" + ",".join(map(str, save_fixture.REQUIRED)) + "}\n"
         lua.execute(script + (HERE / "engine.lua").read_text(encoding="utf-8"))
         return lua
@@ -441,6 +443,20 @@ class EngineTests(unittest.TestCase):
                 lua = self.engine()
                 lua.execute("render(180)\n" + change + "\nassert(not input() and not started)")
                 self.assertIn("abort", list(lua.globals().events.values())[-1])
+
+    def test_private_window_confirmation(self):
+        for change in ("", "selection=2", "del=true", "menu=4", "cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1)"):
+            with self.subTest(change=change):
+                lua = self.engine(local_keys=True)
+                lua.execute("""
+                    cb.MC_POST_SAVESLOT_LOAD(nil,1,false,0)
+                    render(60) menu=2 render(210) assert(input())
+                """ + change + "\nrender(65) assert(not started)")
+                events = list(lua.globals().events.values())
+                self.assertEqual(events.count("[PilotLab] menu key title"), 1)
+                self.assertEqual(events.count("[PilotLab] menu key save"), int(not change))
+                if not change:
+                    lua.execute("cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1) menu=3 render(30) assert(started)")
 
     def test_slot_must_match_after_confirmation(self):
         for change in ("cb.MC_POST_SAVESLOT_LOAD(nil,1,true,0)",

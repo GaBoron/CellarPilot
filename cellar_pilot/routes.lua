@@ -268,7 +268,7 @@ function Routes.blocked(state)
     if state.route=="Mother" then return "Check knife / alt door" end
     if state.late then return "Timed gate missed" end
     if state.route~="Auto" then return "Check "..state.route.." path" end
-    return "Manual travel"
+    return "Replan"
 end
 
 return Routes

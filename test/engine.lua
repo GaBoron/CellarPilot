@@ -73,14 +73,22 @@ do
         end
         local ticks,settled,loaded=0,0,0
         local target,confirmFrame,title,natural
+        local attempts=0
+        local polled={}
         local function safeSelection()
             return MenuManager.GetActiveMenu()==M.SAVES and SaveMenu.IsDeleteActive()==false
                 and SaveMenu.GetSelectedElement()==0
         end
         mod:AddCallback(ModCallbacks.MC_MENU_INPUT_ACTION,function(_,_,hook,action)
             if not queue[index] or selected or action~=ButtonAction.ACTION_MENUCONFIRM then return end
+            local view=MenuManager.GetActiveMenu()
+            local key=view.."/"..hook
+            if not polled[key] then
+                event("menu input "..key.." tick "..ticks)
+                polled[key]=true
+            end
             local value=hook==InputHook.GET_ACTION_VALUE and 1 or true
-            if not target and ticks>=60 and ticks<64 and MenuManager.GetActiveMenu()==M.TITLE then
+            if not target and ticks>=60 and ticks<64 and view==M.TITLE then
                 if not title then title=true event("menu title") end
                 return value
             end
@@ -96,6 +104,7 @@ do
                 return false
             end
             confirmed,confirmFrame=true,ticks
+            attempts=attempts+1
             event("menu confirm 1")
             return value
         end)
@@ -105,7 +114,15 @@ do
             if ticks>600 then return abort("menu timeout") end
             local menu=MenuManager.GetActiveMenu()
             if ticks%30==0 then event("menu tick "..ticks.." view "..menu.." slot "..rawSlot) end
+            if ticks%60==0 and SaveMenu.GetSaveSelectMenuSprite then
+                local sprite=SaveMenu.GetSaveSelectMenuSprite()
+                local pos=Isaac.WorldToMenuPosition(M.SAVES,Vector(0,0))
+                event("menu state "..sprite:GetAnimation().." "..sprite:GetFrame().." offset "..pos.X..","..pos.Y..
+                    " mask "..MenuManager.GetInputMask().." selected "..SaveMenu.GetSelectedElement())
+            end
             if not target then
+                if queue.localKeys and ticks==60 and menu==M.TITLE then event("menu key title") end
+                if queue.localKeys and ticks<180 then return end
                 if ticks<90 then return end
                 if menu~=M.TITLE and menu~=M.SAVES then return abort("unexpected title "..tostring(menu)) end
                 if menu==M.SAVES then
@@ -124,6 +141,11 @@ do
                 return
             end
             if confirmed then
+                if queue.localKeys and not selected and rawSlot==0 and ticks-confirmFrame==65
+                    and attempts==1 and safeSelection() then event("menu key save") end
+                if not selected and rawSlot==0 and attempts<3 and ticks-confirmFrame>90 and safeSelection() then
+                    confirmed,settled=false,0
+                end
                 if selected and menu==M.GAME then
                     loaded=loaded+1
                     if loaded==30 then start() end

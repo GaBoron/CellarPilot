@@ -73,7 +73,6 @@ do
         end
         local ticks,settled,loaded=0,0,0
         local target,confirmFrame,title,natural
-        local attempts=0
         local polled={}
         local function safeSelection()
             return MenuManager.GetActiveMenu()==M.SAVES and SaveMenu.IsDeleteActive()==false
@@ -104,7 +103,6 @@ do
                 return false
             end
             confirmed,confirmFrame=true,ticks
-            attempts=attempts+1
             event("menu confirm 1")
             return value
         end)
@@ -142,10 +140,7 @@ do
             end
             if confirmed then
                 if queue.localKeys and not selected and rawSlot==0 and ticks-confirmFrame==65
-                    and attempts==1 and safeSelection() then event("menu key save") end
-                if not selected and rawSlot==0 and attempts<3 and ticks-confirmFrame>90 and safeSelection() then
-                    confirmed,settled=false,0
-                end
+                    and safeSelection() then event("menu key save") end
                 if selected and menu==M.GAME then
                     loaded=loaded+1
                     if loaded==30 then start() end
@@ -335,7 +330,7 @@ do
         if replay and frames>=replay.length then return finish("reference-end") end
         if frames-roomTime>13500 or frames>135000 then return finish("timeout") end
         if frames%90==1 then
-            if frames-roomTime>300 and not room:IsClear() then
+            if frames-roomTime>300 and (not room:IsClear() or status=="Combat") then
                 local list={}
                 for _,e in ipairs(Isaac.GetRoomEntities()) do
                     if e:IsActiveEnemy(false) and #list<8 then
@@ -351,13 +346,20 @@ do
         end
     end)
     local advancing=false
+    local transition=false
+    mod:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL,function() transition=true end)
     mod:AddCallback(ModCallbacks.MC_POST_RENDER,function()
         if restart and not advancing then restart=false return start() end
         if advancing or not active or frames<5 then return end
+        if transition then transition=false return end
         advancing=true
         for i=1,queue.updates or 32 do
-            if not active or game:IsPaused() then break end
+            -- Let the engine run item animations and changes of room
+            -- outside nested render callbacks.
+            if not active or request or transition or game:IsPaused() then break end
+            local room=game:GetLevel():GetCurrentRoomIndex()
             game:Update()
+            if not active or game:GetLevel():GetCurrentRoomIndex()~=room then break end
         end
         advancing=false
     end)

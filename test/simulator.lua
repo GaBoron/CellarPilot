@@ -229,7 +229,11 @@ local function blocked(x,y)
     return room:GetGridCollision(math.floor(y/40+0.5)*15+math.floor(x/40+0.5))~=0
 end
 local function axis(positive,negative)
-    return (input(positive) or 0)-(input(negative) or 0)
+    local value=(input(positive) or 0)-(input(negative) or 0)
+    if room:IsMirrorWorld() and (positive==A.ACTION_RIGHT or positive==A.ACTION_SHOOTRIGHT) then
+        return -value
+    end
+    return value
 end
 local function move(radius)
     local p,v=player.Position,player.Velocity

@@ -115,6 +115,9 @@ return function(route,p,room,game,entity,pickup,enter,step,input,move,distance,s
         if err then return err end
         mirror=true
         start(2,R.ROOM_DEFAULT,84,true)
+        -- LTTK 8RE1 bounced back through the same glass every 16 frames.
+        -- Start just inside the threshold with the exit still in reach.
+        p.Position.X=slot==0 and 60 or 500
         gate("mirror",G.ROOM_MIRROR_IDX,R.ROOM_DEFAULT,slot,true)
         gate("inside",fireIndex,R.ROOM_DEFAULT,2-slot)
         err=drive("inside")

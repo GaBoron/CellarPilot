@@ -106,6 +106,17 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(row["seed_code"], "E6HF TN89")
         self.assertEqual((row["deepest"], row["seconds"]), (11, 728.7))
 
+    def test_resume_after_crash(self):
+        crash = START + WIN + "[PilotLab] launch 31 6 1090155198\n"
+        rows = native.results(crash.splitlines(), SEED)
+        self.assertEqual(native.resume_index(rows, 0, 374), 1)
+        self.assertEqual(native.resume_index(rows, 1, 374), 1)
+        with self.assertRaises(ValueError):
+            native.resume_index(rows, 2, 374)
+        rows[0]["diagnostic"] = True
+        with self.assertRaises(ValueError):
+            native.resume_index(rows, 0, 374)
+
     def test_no_assumed_wins(self):
         for old, new, issue in [
             ("profile 1", "profile 0", "profile"),
@@ -456,7 +467,7 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual(events.count("[PilotLab] menu key title"), 1)
                 self.assertEqual(events.count("[PilotLab] menu key save"), int(not change))
                 if not change:
-                    lua.execute("cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1) menu=3 render(30) assert(started)")
+                    lua.execute("render(48) cb.MC_POST_SAVESLOT_LOAD(nil,1,true,1) menu=3 render(30) assert(started)")
 
     def test_slot_must_match_after_confirmation(self):
         for change in ("cb.MC_POST_SAVESLOT_LOAD(nil,1,true,0)",

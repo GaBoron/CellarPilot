@@ -239,6 +239,21 @@ def results(lines, seed):
     return list(rows.values())
 
 
+def resume_index(rows, first, end):
+    """Only advance over consecutive verified terminal outcomes."""
+    for index in range(first, end):
+        row = rows[index]
+        if row["result"] == "pending":
+            if index == first:
+                raise ValueError("Engine exited before starting an attempt")
+            return index
+        if row["result"] in ("interrupted", "running"):
+            return index
+        if row["diagnostic"] or row["result"] not in TERMINAL:
+            raise ValueError(f"Unverified outcome at queue offset {index}")
+    return end
+
+
 def summary(rows):
     counts = Counter(r["result"] for r in rows)
     attempts = [r for r in rows if r["result"] != "pending"]

@@ -79,6 +79,11 @@ local function selectGoal(map, seen, goals, doors, id, frame, state)
 end
 
 local function drive(mx,my,sx,sy,player,use)
+    -- Navigation and aiming use world coordinates. The mirror reverses
+    -- the horizontal input axis after the button callback.
+    if game:GetRoom():IsMirrorWorld() then
+        mx,sx=-mx,-sx
+    end
     local nextHeld = {
         [ButtonAction.ACTION_LEFT]=mx<0, [ButtonAction.ACTION_RIGHT]=mx>0,
         [ButtonAction.ACTION_UP]=my<0, [ButtonAction.ACTION_DOWN]=my>0,
@@ -141,7 +146,7 @@ local function update()
     -- Bomb placement is relative to the skeleton, not the moving soul.
     local items=autoUse and not p.detached
     local map, enemies, threats, goals, doors, state = World.scan(room,level,player,items,p,
-        Routes.names[routeIndex],progress)
+        Routes.names[routeIndex],progress,fight,frame)
     local clear=not not state
     if combatOnly and clear then
         status = "Manual travel"

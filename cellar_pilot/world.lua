@@ -195,7 +195,25 @@ local function link(map,diagonal)
     end
 end
 
-function World.scan(room, level, player, autoUse, p, route, progress)
+-- Some non-blocking enemies can survive behind cover indefinitely.
+-- Give each ambusher time to take damage before allowing an open exit.
+local function ambush(enemies,fight,frame)
+    local previous=fight.ambushers or {}
+    local current={}
+    local engage=false
+    for _,enemy in ipairs(enemies) do
+        if enemy.kind~=Entity.ENTITY_DARK_ESAU and (enemy.vulnerable or enemy.fixed) then
+            local record=previous[enemy.id]
+            if not record or enemy.hp<record.hp then record={hp=enemy.hp,since=frame} end
+            current[enemy.id]=record
+            if frame-record.since<240 then engage=true end
+        end
+    end
+    fight.ambushers=current
+    return engage
+end
+
+function World.scan(room, level, player, autoUse, p, route, progress,fight,frame)
     local flying = p.flying or player.CanFly
     local enemies, threats, goals = {}, {}, {}
     local clear = room:IsClear()
@@ -346,12 +364,10 @@ function World.scan(room, level, player, autoUse, p, route, progress)
     -- Opening a chest or paying a machine can spawn enemies without
     -- changing the room's clear flag. Suspend looting and navigation
     -- until they die. Permanent pursuers still allow travel.
-    if state then
-        for _,enemy in ipairs(enemies) do
-            if enemy.kind~=Entity.ENTITY_DARK_ESAU and (enemy.vulnerable or enemy.fixed) then
-                return map,enemies,threats,{},{}
-            end
-        end
+    if state and #enemies>0 then
+        if ambush(enemies,fight,frame) then return map,enemies,threats,{},{} end
+    else
+        fight.ambushers=nil
     end
     Opportunities.room(state,room,level,goals,map)
     local diagonal=state and autoUse and not flying and not state.role.fragile and state.role.hp>=4

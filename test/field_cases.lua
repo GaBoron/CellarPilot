@@ -60,6 +60,25 @@ return function(setup,entity,pickup,step,input,move,room,level,status,travel)
     items[1],items[2]=nil,nil
     gate(2,85,R.ROOM_DEFAULT,true)
     run(125,function(_,x) return x>524 end,true)
+    -- Horizontal firing has the same input transform as movement.
+    start()
+    local ordinary=room.IsMirrorWorld
+    function room:IsMirrorWorld() return true end
+    items[1]=entity(EntityType.ENTITY_SPIDER,220,160,8)
+    items[1].HitPoints=6
+    step(K.KEY_F8)
+    assert(input(A.ACTION_SHOOTLEFT)==1 and input(A.ACTION_SHOOTRIGHT)==0,
+        "unmirrored aim in mirror world")
+    room.IsMirrorWorld=ordinary
+    step()
+    assert(input(A.ACTION_SHOOTRIGHT)==1,"mirror transform leaked into normal world")
+    gate(2,85,R.ROOM_DEFAULT,true)
+    for _=1,190 do step() end
+    items[1].HitPoints=3
+    for _=1,90 do step() end
+    assert(input(A.ACTION_SHOOTRIGHT)==1,"abandoned a target still taking damage")
+    for _=1,155 do step() end
+    expect("Explore")
     for _,t in ipairs({R.ROOM_CURSE,R.ROOM_CHALLENGE}) do
         start()
         layout[84]={Type=kind}

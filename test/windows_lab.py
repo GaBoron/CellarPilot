@@ -5,6 +5,7 @@ Do not open the game or the launcher during a run. Only a verified temporary
 local Dead God slot may be selected. Steam files are read for comparison only.
 """
 import argparse
+from copy import copy
 import os
 import re
 import time
@@ -48,6 +49,10 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+class EngineExit(RuntimeError):
+    """An unexpected game exit, eligible for a verified restart."""
+
+
 def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-local-copy", action="store_true", required=True,
@@ -60,6 +65,8 @@ def parse(argv=None):
     parser.add_argument("--log", type=Path, required=True, help="new engine log outside game and save directories")
     parser.add_argument("--reference-log", type=Path,
                         help="reproduce the first recorded session for --seed instead of a matrix entry")
+    parser.add_argument("--resume-on-exit", action="store_true",
+                        help="retry an interrupted matrix entry after verifying restoration")
     parser.add_argument("--audit", action="store_true", help="include read-only pickup audit")
     # Accepted for older invocations. Selecting the test slot is now mandatory.
     parser.add_argument("--menu-slot1", action="store_true", help=argparse.SUPPRESS)
@@ -68,6 +75,8 @@ def parse(argv=None):
         parser.error("invalid matrix slice")
     if args.reference_log and (args.first != 0 or args.count != 1):
         parser.error("a reference run requires --first 0 --count 1")
+    if args.reference_log and args.resume_on_exit:
+        parser.error("reference runs cannot resume a matrix")
     if not 0 <= args.updates <= 128 or args.seconds <= 0:
         parser.error("invalid update count or time limit")
     args.log = args.log.absolute()
@@ -116,7 +125,7 @@ def check_client():
             "Steam client absent. Skipping the Steam build to avoid launching the client.")
 
 
-def preflight(log):
+def preflight(log, resuming=False):
     require(not os.environ.get("PILOT_TEST_SAVE"),
             "PILOT_TEST_SAVE is for offline Lua tests only. Engine launch disabled.")
     idle()
@@ -145,7 +154,8 @@ def preflight(log):
     require(cloud.parts[-3:] == ("250900", "remote", SLOT) and cloud.stat().st_size > 0,
             "Invalid Steam source")
     check_path(log)
-    require(log.parent.is_dir() and not log.exists() and ":" not in log.name, "Choose a new log file")
+    require(log.parent.is_dir() and log.exists() == resuming and ":" not in log.name,
+            "Expected the current log when resuming or a new log on initial launch")
     for root in (GAME, SAVES.parent, LAUNCHER.parent, cloud.parents[3], save_fixture.DEFAULT.parent):
         require(not log.is_relative_to(root), f"Log would overlap protected directory: {root}")
     return cloud
@@ -290,7 +300,8 @@ def monitor(job, output, seconds, previous, desktop, launcher_pid):
                     raise RuntimeError(line.decode("utf-8", "replace"))
                 if b"[PilotLab] finish" in line:
                     return
-        require(running, "Engine exited before completing the queue")
+        if not running:
+            raise EngineExit("Engine exited before completing the queue")
     raise TimeoutError("Engine time limit reached. Partial log preserved.")
 
 
@@ -340,10 +351,10 @@ def run_private(output, seconds, previous):
         monitor(job, output, seconds, previous, desktop, launcher_pid)
 
 
-def main(args):
+def run_slice(args):
     mutex = win32event.CreateMutex(None, False, "Local\\CellarPilotLab")
     require(win32api.GetLastError() != 183, "Another lab is active")
-    cloud = preflight(args.log)
+    cloud = preflight(args.log, args.resuming)
     fixture, _ = save_fixture.verified(save_fixture.DEFAULT)
     script = driver(args)
     remote = {f: f.read_bytes() for f in cloud.parent.glob("*.dat")}
@@ -358,7 +369,9 @@ def main(args):
         for path, data in before.items():
             bundle.writestr(path.drive[0] + "/" + path.relative_to(path.anchor).as_posix(), data)
     print("Rollback archive:", archive, flush=True)
-    with args.log.open("xb") as output:
+    with args.log.open("ab" if args.resuming else "xb") as output:
+        if args.resuming:
+            output.write(b"\n")
         idle()
         previous = ENGINE_LOG.stat().st_mtime_ns
         try:
@@ -380,6 +393,30 @@ def main(args):
                     "Steam data changed during run. No cloud files restored or overwritten.")
             print("Recovered original files and verified unchanged Steam data.", flush=True)
             mutex.Close()
+
+
+def main(args):
+    end = args.first + args.count
+    deadline = time.monotonic() + args.seconds
+    part = copy(args)
+    part.resuming = False
+    retries = 0
+    while part.first < end:
+        try:
+            return run_slice(part)
+        except EngineExit:
+            if not args.resume_on_exit:
+                raise
+        # run_slice can propagate EngineExit only after verified recovery.
+        with part.log.open(encoding="utf-8", errors="replace") as stream:
+            rows = native.results(stream, args.seed)
+        start = native.resume_index(rows, part.first, end)
+        retries = retries + 1 if start == part.first else 1
+        require(retries <= 2, f"Repeated engine exit at queue offset {start}")
+        part.first, part.count, part.resuming = start, end - start, True
+        part.seconds = int(deadline - time.monotonic())
+        require(part.seconds > 0, "Queue deadline exceeded")
+        print(f"Recovered. Resuming at offset {start}, {part.count} remaining.", flush=True)
 
 
 if __name__ == "__main__":

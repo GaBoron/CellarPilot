@@ -2,6 +2,8 @@
 
 面向《以撒的结合：忏悔+》单人局的 Lua Mod。每局默认关闭。托管开启后可以自动战斗、拾取、使用道具和探索房间。
 
+[![使用指南](docs/badges/guide.svg)](#使用) [![功能索引](docs/badges/features.svg)](#自动模式怎么选) [![测试指南](docs/badges/testing.svg)](#后台模拟)
+
 ## 使用
 
 1. 将 [cellar_pilot](cellar_pilot) 整个目录放入游戏安装目录的 `mods`，确认入口是 `mods/cellar_pilot/main.lua`。游戏内使用无需 Python。

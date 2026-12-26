@@ -2,7 +2,7 @@
 
 面向《以撒的结合：忏悔+》单人局的 Lua Mod。每局默认关闭。托管开启后可以自动战斗、拾取、使用道具和探索房间。
 
-[![使用指南](docs/badges/guide.svg)](#使用) [![功能索引](docs/badges/features.svg)](#自动模式怎么选) [![测试指南](docs/badges/testing.svg)](#后台模拟)
+![忏悔+](docs/badges/repentance-plus.svg) [![使用指南](docs/badges/guide.svg)](#使用) [![Boss 路线](docs/badges/boss-routes.svg)](#boss-路线) [![托管策略](docs/badges/strategy.svg)](#自动模式怎么选) [![后台模拟](docs/badges/testing.svg)](#后台模拟)
 
 ## 使用
 
